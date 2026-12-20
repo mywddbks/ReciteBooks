@@ -12,7 +12,7 @@
 
 ## 快速开始
 
-环境：Windows + PowerShell 5.1，Python 3.14.6。训练和推理会自动选择 CUDA、MPS 或 CPU。本项目使用虚拟环境 `.venv`。
+环境：Windows + PowerShell 5.1 或 Linux，Python 3.14.6。训练和推理会自动选择 CUDA、MPS 或 CPU。本项目使用虚拟环境 `.venv`。
 
 ```powershell
 # 如尚未创建虚拟环境
@@ -43,6 +43,16 @@ python -m pip --python .\.venv\Scripts\python.exe install --upgrade pip
 .\run.ps1
 # 或者
 .\run.bat
+```
+
+Linux 上需要重新创建 Linux 版的 `.venv`（Windows 的 `.venv` 不能跨平台使用），再运行：
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+./run.sh
+# 需要避开浏览器对 6000 端口的限制时：
+PORT=8000 ./run.sh
 ```
 
 默认监听 `127.0.0.1:6000`，可用 `PORT` 环境变量修改端口（例如 `$env:PORT = "6001"`）。
