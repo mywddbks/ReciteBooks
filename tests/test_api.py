@@ -9,25 +9,42 @@ from backend.prepare import parse_book
 from backend.review import AGAIN_DELAY
 
 
+OVERRIDES = {5: {"prefix": "第一节方向", "title_len": 13}}
+
+
+def write_book(data_dir, model_dir, sample_book):
+    data_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    book = parse_book(sample_book, OVERRIDES)
+    (data_dir / "sentences.json").write_text(
+        json.dumps(book, ensure_ascii=False), encoding="utf-8"
+    )
+    return book
+
+
+def make_state(tmp_path, sample_book, book_name="习概", book_id="xigai"):
+    write_book(tmp_path / "data", tmp_path / "models", sample_book)
+    return AppState(
+        db_path=tmp_path / "app.db",
+        default_data_dir=tmp_path / "data",
+        default_model_dir=tmp_path / "models",
+        default_book_name=book_name,
+        default_book_id=book_id,
+    )
+
+
+def login(client, username):
+    res = client.post("/api/auth/login", json={"username": username})
+    assert res.status_code == 200
+    return res.json()
+
+
 @pytest.fixture(scope="module")
 def client(tmp_path_factory, sample_book):
     tmp = tmp_path_factory.mktemp("api")
-    overrides = {5: {"prefix": "第一节方向", "title_len": 13}}
-    book = parse_book(sample_book, overrides)
-    sentences_path = tmp / "sentences.json"
-    sentences_path.write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
-
-    data = AppState()
-    data.load(
-        sentences_path=sentences_path,
-        importance_path=tmp / "importance.json",
-        idf_path=tmp / "idf.json",
-        checkpoint=tmp / "none.pt",
-        tokenizer_path=tmp / "none.json",
-        progress_path=tmp / "progress.json",
-    )
-    assert data.ready
+    data = make_state(tmp, sample_book)
     with TestClient(create_app(data)) as c:
+        login(c, "alice")
         yield c
 
 
@@ -36,8 +53,10 @@ def test_health_and_book(client):
     assert health["status"] == "ok"
     assert health["model"] is False
     assert health["sentences"] == 7
+    assert health["book"] == "习概"
 
     book = client.get("/api/book").json()
+    assert book["book"] == "习概"
     assert book["total"] == 7
     assert [c["title"] for c in book["chapters"]][0] == "导论"
     assert book["features"] == ["centrality", "term_weight", "position"]
@@ -49,6 +68,33 @@ def test_index_page(client):
     res = client.get("/")
     assert res.status_code == 200
     assert "背书工具" in res.text
+    assert "login-form" in res.text
+    assert "s-book" in res.text
+
+
+def test_auth_login_me_logout_and_required(client):
+    data = client.app.state.data
+    with TestClient(create_app(data)) as guest:
+        assert guest.get("/api/book").status_code == 401
+        assert guest.get("/api/sentences").status_code == 401
+        assert guest.get("/api/progress").status_code == 401
+        assert guest.get("/api/books").status_code == 401
+        assert guest.get("/api/health").json()["status"] == "ok"
+        assert guest.get("/api/health").json()["sentences"] is None
+        assert guest.post("/api/auth/login", json={"username": "   "}).status_code == 422
+        assert guest.post("/api/auth/login", json={"username": "x" * 33}).status_code == 422
+
+        who = login(guest, "Bob")["user"]
+        assert who["username"] == "Bob"
+        me = guest.get("/api/auth/me").json()
+        assert me["user"]["username"] == "Bob"
+        assert me["book_name"] == "习概"
+        # 用户名大小写不敏感，不重复创建
+        again = login(guest, "bob")["user"]
+        assert again["id"] == who["id"] and again["username"] == "Bob"
+
+        assert guest.post("/api/auth/logout").status_code == 200
+        assert guest.get("/api/auth/me").status_code == 401
 
 
 def test_list_sentences_orders_and_filters(client):
@@ -169,22 +215,30 @@ def test_queue_review_and_progress(client):
     assert client.post("/api/review", json={"sentence_id": first_id, "quality": "perfect"}).status_code == 422
 
     assert client.post("/api/progress/reset").json()["reviewed"] == 0
+    data.now = time.time
 
 
 def test_not_ready_app(tmp_path):
-    data = AppState()
-    data.load(sentences_path=tmp_path / "missing.json")
-    assert not data.ready
+    data = AppState(
+        db_path=tmp_path / "app.db",
+        default_data_dir=tmp_path / "missing-data",
+        default_model_dir=tmp_path / "missing-model",
+    )
     with TestClient(create_app(data)) as c:
+        assert c.get("/api/health").json()["status"] == "ok"
+        login(c, "nobody")
         assert c.get("/api/health").json()["status"] == "not_ready"
         assert c.get("/api/book").status_code == 503
         assert c.get("/api/sentences").status_code == 503
+        assert c.get("/api/books").json()["books"][0]["available"] is False
 
 
 def test_quiz_mode_is_read_only(client):
     data = client.app.state.data
+    me = client.get("/api/auth/me").json()
+    user_id, book_id = me["user"]["id"], me["book_id"]
     before = client.get("/api/progress").json()
-    progress_before = data.progress.path.read_text(encoding="utf-8") if data.progress.path.exists() else None
+    before_rows = data.db.load_progress_cards(user_id, book_id)
 
     quiz = client.get("/api/quiz/random").json()
     sid = quiz["id"]
@@ -209,7 +263,10 @@ def test_quiz_mode_is_read_only(client):
     ).json()["all_correct"]
 
     # 题目参数不对：非可背诵句、残片、非 token 边界、空范围
-    heading = next(s for s in data.sentences if not s["trainable"])
+    book = client.get("/api/book").json()
+    assert book["total"] == 7
+    runtime = data.get_book(book_id)
+    heading = next(s for s in runtime.sentences if not s["trainable"])
     assert client.get(f"/api/quiz/{heading['id']}").status_code == 400
     assert client.post(
         "/api/quiz/cloze",
@@ -228,5 +285,73 @@ def test_quiz_mode_is_read_only(client):
 
     # 背题模式全程不写复习进度
     assert client.get("/api/progress").json() == before
-    progress_after = data.progress.path.read_text(encoding="utf-8") if data.progress.path.exists() else None
-    assert progress_after == progress_before
+    assert data.db.load_progress_cards(user_id, book_id) == before_rows
+
+
+def test_books_switch_and_progress_isolation(tmp_path, sample_book):
+    data = make_state(tmp_path, sample_book)
+    second_data, second_models = tmp_path / "second_data", tmp_path / "second_models"
+    write_book(second_data, second_models, sample_book)
+    data.db.add_book("second", "第二本书", second_data, second_models)
+    data.db.add_book("missing", "缺失的书", tmp_path / "no-data", tmp_path / "no-model")
+
+    with TestClient(create_app(data)) as c:
+        login(c, "bob")
+        books = c.get("/api/books").json()
+        assert books["current"] == "xigai"
+        assert [(b["id"], b["name"], b["available"]) for b in books["books"]] == [
+            ("xigai", "习概", True),
+            ("second", "第二本书", True),
+            ("missing", "缺失的书", False),
+        ]
+        assert c.get("/api/book").json()["book"] == "习概"
+
+        # 缺失数据的书不能切换，当前书保持不变
+        assert c.post("/api/books/select", json={"book_id": "second"}).status_code == 200
+        assert c.post("/api/books/select", json={"book_id": "missing"}).status_code == 503
+        assert c.get("/api/auth/me").json()["book_id"] == "second"
+        assert c.post("/api/books/select", json={"book_id": "nope"}).status_code == 404
+
+        # 切回默认书，在默认书里做一张卡
+        assert c.post("/api/books/select", json={"book_id": "xigai"}).status_code == 200
+        c.post("/api/progress/reset")
+        queue = c.get("/api/queue?limit=1").json()["items"]
+        assert queue[0]["reason"] == "new"
+        sid = queue[0]["sentence_id"]
+        c.post("/api/review", json={"sentence_id": sid, "quality": "good"})
+        assert c.get("/api/progress").json()["reviewed"] == 1
+
+        # 第二本书的进度从零开始，并且切回后默认书进度还在
+        assert c.post("/api/books/select", json={"book_id": "second"}).status_code == 200
+        assert c.get("/api/book").json()["book"] == "第二本书"
+        assert c.get("/api/progress").json()["reviewed"] == 0
+        c.post("/api/review", json={"sentence_id": sid, "quality": "good"})
+        assert c.get("/api/progress").json()["reviewed"] == 1
+        assert c.post("/api/books/select", json={"book_id": "xigai"}).status_code == 200
+        assert c.get("/api/progress").json()["reviewed"] == 1
+        assert data.db.count_progress() == 2
+
+        # 另一个用户的进度和当前书籍互不影响
+        with TestClient(create_app(data)) as other:
+            login(other, "carol")
+            assert other.get("/api/auth/me").json()["book_id"] == "xigai"
+            assert other.get("/api/progress").json()["reviewed"] == 0
+            assert other.post("/api/books/select", json={"book_id": "second"}).status_code == 200
+
+            # 书籍选择是按用户保存的
+            assert c.get("/api/auth/me").json()["book_id"] == "xigai"
+            assert other.get("/api/auth/me").json()["book_id"] == "second"
+
+    # 重启（新 AppState 连接同一个数据库）后，用户名、当前书籍和进度都还在
+    data2 = AppState(
+        db_path=tmp_path / "app.db",
+        default_data_dir=tmp_path / "data",
+        default_model_dir=tmp_path / "models",
+        default_book_name="习概",
+        default_book_id="xigai",
+    )
+    with TestClient(create_app(data2)) as reloaded:
+        login(reloaded, "bob")
+        assert reloaded.get("/api/progress").json()["reviewed"] == 1
+        assert reloaded.post("/api/books/select", json={"book_id": "second"}).status_code == 200
+        assert reloaded.get("/api/progress").json()["reviewed"] == 1

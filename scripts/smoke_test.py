@@ -3,7 +3,7 @@
 只输出检查项、数量和通过/失败，不打印书籍正文。
 
 用法：
-    .\\.venv\\Scripts\\python.exe -m scripts.smoke_test --base-url http://127.0.0.1:8000
+    .\\.venv\\Scripts\\python.exe -m scripts.smoke_test --base-url http://127.0.0.1:6000
 """
 from __future__ import annotations
 
@@ -21,7 +21,8 @@ from backend import config  # noqa: E402
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--base-url", default=f"http://127.0.0.1:{config.PORT}")
+    parser.add_argument("--username", default="")
     args = parser.parse_args()
 
     sentences = json.loads(config.SENTENCES_PATH.read_text(encoding="utf-8"))["sentences"]
@@ -37,8 +38,30 @@ def main() -> int:
             print(f"FAIL {name}")
 
     try:
+        # ---------- 登录与书籍接口 ----------
+        anonymous = client.get("/api/book")
+        check("auth/required", anonymous.status_code == 401)
+        username = args.username or f"smoke_{int(time.time())}"
+        login = client.post("/api/auth/login", json={"username": username})
+        check("auth/login", login.status_code == 200 and login.json()["user"]["username"] == username)
+        me = client.get("/api/auth/me").json()
+        check("auth/me", me["user"]["username"] == username and bool(me["book_id"]))
+        books = client.get("/api/books").json()
+        book_ids = [b["id"] for b in books["books"]]
+        check("books/list", books["current"] in book_ids and len(book_ids) >= 1)
+        check("books/default_name", any(
+            b["id"] == "xigai" and b["name"] == "习概" and b["available"]
+            for b in books["books"]
+        ))
+        selected = client.post("/api/books/select", json={"book_id": books["current"]})
+        check("books/select_current", selected.status_code == 200)
+        check("books/select_missing", client.post(
+            "/api/books/select", json={"book_id": "no-such-book"}
+        ).status_code == 404)
+
         health = client.get("/api/health").json()
         check("health/status", health.get("status") == "ok")
+        check("health/user", health.get("username") == username)
         check("health/model", health.get("model") is True)
         check("health/sentences", health.get("sentences") == len(trainable_ids))
         check("health/device", isinstance(health.get("device"), str) and bool(health.get("device")))
@@ -190,6 +213,9 @@ def main() -> int:
         check("quiz/reject_nontrainable", refused.status_code == 400)
         progress_after = client.get("/api/progress").json()
         check("quiz/read_only_progress", progress_after == progress_before)
+
+        logout = client.post("/api/auth/logout")
+        check("auth/logout", logout.status_code == 200 and client.get("/api/auth/me").status_code == 401)
 
         print(json.dumps({
             "checks": len(checks),

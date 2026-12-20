@@ -6,6 +6,8 @@
 2. 用「中心度 + 关键词密度 + 新颖度 + 位置先验」四个特征给每句可训练的句子计算重要性，并排出少重复的学习顺序；
 3. 通过挖空（填空题 / 选择题）帮助记忆书中内容：既可以按 SM-2 进度「复习」，也可以在「背题」模式里随时对任意句子、任意 token 挖空练习（不记进度）。背后是 FastAPI，前端是一个单文件 HTML 应用。
 
+应用支持用户名登录（无需密码，首次输入用户名时自动创建账号）。每个用户有独立的复习进度，进度、当前书籍和到期安排保存在本地 SQLite 数据库；可以在设置页切换已登记的不同书籍。默认书籍名为 **习概**。
+
 整个项目离线运行，不调用任何外部模型接口。训练和推理默认自动选择 GPU（CUDA / Apple MPS），没有可用 GPU 时退回 CPU；本项目的开发与验证环境没有 GPU，实际结果由 CPU 产出。
 
 ## 快速开始
@@ -35,7 +37,7 @@ python -m pip --python .\.venv\Scripts\python.exe install --upgrade pip
 # 3. 计算句子重要性，写出 data/importance.json 与 data/idf.json
 .\.venv\Scripts\python.exe -m backend.importance
 
-# 4. 启动服务，浏览器打开 http://127.0.0.1:8000
+# 4. 启动服务，浏览器打开 http://127.0.0.1:6000
 .\.venv\Scripts\python.exe -m backend.app
 # 或者
 .\run.ps1
@@ -43,11 +45,17 @@ python -m pip --python .\.venv\Scripts\python.exe install --upgrade pip
 .\run.bat
 ```
 
+默认监听 `127.0.0.1:6000`，可用 `PORT` 环境变量修改端口（例如 `$env:PORT = "6001"`）。
+
+> **浏览器端口提示**：Chrome / Edge / Firefox 会把 6000 当作不安全端口（X11），直接打开 `http://127.0.0.1:6000` 可能显示 `ERR_UNSAFE_PORT`。这不是服务没启动。遇到时用安全端口启动即可，例如 `$env:PORT = "8000"; .\.venv\Scripts\python.exe -m backend.app`，然后打开 `http://127.0.0.1:8000`（`scripts/smoke_test.py` 也可用 `--base-url` 指向该端口）。本仓库仍按需求把默认端口设为 6000。
+
 `backend.prepare` 只依赖 `book_processed.txt` 和 `data/section_overrides.json`；`backend.importance` 检测到模型权重时会用语言模型计算新颖度，检测不到时会自动退化为其余三个特征（也可显式加 `--no-lm`）。
 
 ## 使用方法
 
 打开首页后有四个页签：
+
+打开页面后先登录：只需输入用户名（1–32 个字符，不能含控制字符），不设密码；某个用户名第一次出现时会自动创建账号。登录状态保存在 HttpOnly Cookie 中，有效期 30 天，右上角可以退出。不同用户各自拥有独立的复习进度，并各自记住上次选择的书籍。
 
 - **复习**：按当前设置出一轮题。每题在句子中挖掉若干实词，输入答案或从下拉框选择，点击「检查」判题；答错会显示正确答案，并给出语言模型对“你的填法与原文哪个更自然”的判断提示。判题后可用「忘了 / 勉强 / 记得 / 很熟」评分，评分后自动进入下一题。
   - 难度：简单（挖约 20% 实词，最多 2 空，提示首字）、中等（约 30%，最多 4 空）、困难（约 50%，最多 8 空）。
@@ -56,9 +64,24 @@ python -m pip --python .\.venv\Scripts\python.exe install --upgrade pip
   - 一轮结束后可按「再来一轮」继续。
 - **背题**：不排复习计划，随时抽一句可背诵句子来背。页面把句子切成模型使用的 token，按「背题 token 重要度」用 5 档背景色着色（0 级最弱、4 级最强；标点、停用词和不可挖空 token 为 0 级且不能选中）。点击任意可选 token 选中或取消，再点「挖空所选」生成填空题；作答后可「检查」或按 Enter 判题，也可直接「看答案」，或随时点「重新选词」保留/调整空位再挖一次。支持「上一句 / 下一句 / 随机换一句」。浏览页每一句也带有「背题」按钮，可以直接跳到该句。背题模式只调用只读、出题和判题接口，**不读写复习进度、不创建复习卡，也不影响任何评分与调度**。
 - **浏览**：按学习顺序 / 重要性 / 书本顺序浏览全书句子，可按章节、状态筛选和搜索；点击句子可展开四个重要性特征、学习排名、所属章节和相邻句。
-- **设置**：调整难度、题型、题量、出题顺序，并查看语言模型、重要性的权重与说明。设置保存在浏览器 localStorage。
+- **设置**：最上面的“书籍”下拉框用于切换当前书籍（只列出已登记的书籍；缺少 `sentences.json` 的会标为不可用）；下面调整难度、题型、题量、出题顺序，并查看语言模型、重要性的权重与说明。界面设置保存在浏览器 localStorage。
 
-复习进度保存在 `data/progress.json`，页面「重新加载数据」会重新读取数据文件，设置页可以清空进度。
+## 登录、数据库与多本书
+
+- 用户、会话、书籍注册表和复习进度保存在 `data/app.db`（SQLite，可用 `APP_DB_PATH` 环境变量覆盖）。密码为空，数据库只保存用户名、会话 token 的 SHA-256 哈希、每用户的当前书籍，以及按 `(user_id, book_id, sentence_id)` 隔离的 SM-2 进度。旧的 `data/progress.json` 不再由 Web 应用使用（`ProgressStore` 仅作为旧数据和测试兼容保留）。
+- **登录不是安全认证**：任何知道用户名的人都能登录该账号。这个设计面向本机或受信任的内网使用；不要把服务直接暴露到不受信任的网络，若需要对外开放，应自行增加密码、HTTPS 和反向代理认证。
+- 服务首次启动时自动把默认书籍登记为 id `xigai`、书名 `习概`，并记录当时的 `DATA_DIR` 和 `MODEL_DIR`。登记后路径保存在数据库中，之后再改环境变量不会移动已登记的书籍。
+- 一个服务可以管理多本书。每本书先用独立的 `DATA_DIR` / `MODEL_DIR` 跑完 `prepare → train → importance`，再登记到数据库：
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.books add --name "另一本书" --data-dir "D:\bookdata\other\data" --model-dir "D:\bookdata\other\models"
+# 可选 --id other-book（默认按书名生成）；列出所有书：
+.\.venv\Scripts\python.exe -m backend.books list
+```
+
+  `books add` 要求数据目录已有 `sentences.json`、模型目录已有 `tokenizer.json`（模型文件可以暂时没有，此时该书以无模型模式运行）。登记后无需重启：在设置页“书籍”下拉框选择并切换即可。缺失 `sentences.json` 的书会显示为不可用，切换会被拒绝且保持原书不变。
+- 进度按用户和书分别保存，切换书籍不会清空任何进度；每个用户记住自己的当前书籍。不同用户之间的进度也互不可见。浏览器里的“重新加载数据”只重载当前书；设置页的清空进度只清空当前用户的当前书。
+- 删除 `data/app.db` 会同时删除所有用户和进度，并在下次启动时重新登记默认书；只想重置进度时，请在设置页使用清空按钮。
 
 ## 兼容其它书籍
 
@@ -78,10 +101,9 @@ $env:MODEL_DIR = "D:\bookdata\mybook\models"
 .\.venv\Scripts\python.exe -m backend.prepare --profile profiles\mybook.json
 .\.venv\Scripts\python.exe -m backend.train --device auto
 .\.venv\Scripts\python.exe -m backend.importance
-.\.venv\Scripts\python.exe -m backend.app
 ```
 
-上面的环境变量只在当前 PowerShell 会话有效；启动应用时必须使用同一组变量，才能读到刚刚生成的 `sentences.json`、`importance.json` 和模型。也可以直接用 `--book` 指定输入书；`DATA_DIR` / `MODEL_DIR` 的覆盖关系见 `backend/config.py`。
+上面的环境变量只在当前 PowerShell 会话有效；这三步必须使用同一组变量。之后按上一节执行 `backend.books add`，把新书的数据目录和模型目录登记进来，再在页面设置中切换即可，不需要让应用进程带着这组环境变量启动。也可以直接用 `--book` 指定输入书；`DATA_DIR` / `MODEL_DIR` 的覆盖关系见 `backend/config.py`。
 
 4. 换书后必须重新运行 `prepare` → `train` → `importance`：分词器词表、模型、重要性和挖空缓存都依赖新语料。使用默认书时 `prepare` 会自动读取 `data/section_overrides.json` 和 `data/line_fixes.json`；显式指定 `--profile` 时不会自动套用这两个默认书的人工标注（需要时用 `--overrides` / `--line-fixes` 显式传）。
 
@@ -271,8 +293,13 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/` | 单文件前端 |
-| GET | `/api/health` | 服务、模型、数据就绪状态，含实际推理设备 |
-| GET | `/api/book` | 书籍统计、章节、模型与权重信息、进度；`model.device` 为实际推理设备 |
+| POST | `/api/auth/login` | 登录或自动创建用户（JSON：`{"username": "..."}`），设置会话 Cookie |
+| POST | `/api/auth/logout` | 退出并删除当前会话 |
+| GET | `/api/auth/me` | 当前用户及其当前书籍 |
+| GET | `/api/books` | 已登记书籍列表、当前书、是否存在数据 |
+| POST | `/api/books/select` | 切换当前用户的当前书（JSON：`{"book_id": "..."}`）；数据不完整返回 503 |
+| GET | `/api/health` | 服务与数据就绪状态，含实际推理设备；未登录时只返回基本服务状态，登录后返回当前书和用户信息 |
+| GET | `/api/book` | 当前书的统计、章节、模型与权重信息、当前用户在该书的进度；`model.device` 为实际推理设备 |
 | GET | `/api/sentences` | 句子列表（order、chapter、q、status、limit、offset） |
 | GET | `/api/sentences/{id}` | 句子详情与重要性特征 |
 | POST | `/api/cloze` | 出一组挖空题（sentence_ids、difficulty、mode、n_blanks） |
@@ -283,11 +310,11 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 | POST | `/api/quiz/check` | 背题：判自定义挖空题；不读写进度 |
 | GET | `/api/queue` | 取一轮题（limit、order；到期复习优先，再补新句） |
 | POST | `/api/review` | 提交评分（sentence_id、quality） |
-| GET | `/api/progress` | 复习进度 |
-| POST | `/api/progress/reset` | 清空复习进度 |
-| POST | `/api/reload` | 重新加载数据文件 |
+| GET | `/api/progress` | 当前用户在当前书的复习进度 |
+| POST | `/api/progress/reset` | 清空当前用户在当前书的复习进度 |
+| POST | `/api/reload` | 重新加载当前书的模型与数据文件 |
 
-路径可用环境变量覆盖：`BOOK_PATH`、`DATA_DIR`、`MODEL_DIR`；测试时 `tests/conftest.py` 会指向临时目录。
+除 `/`、`/api/auth/login`、`/api/auth/logout` 和未登录时的 `/api/health` 外，所有 API 都要求有效的登录 Cookie，并且只操作当前用户当前书的进度。路径可用环境变量覆盖：`BOOK_PATH`、`DATA_DIR`、`MODEL_DIR`、`APP_DB_PATH`、`PORT`；测试时 `tests/conftest.py` 会指向临时目录和临时数据库。
 
 背题接口（`/api/quiz/*`）是只读的：不读取也不修改 `progress`、不生成复习卡、不影响队列；`/api/review` 只能用于普通挖空题返回的 key。自定义题和普通题的判题接口共享 `backend/cloze.py` 的规范化与语言模型提示逻辑，但题目 key 的前缀不同（自定义题为 `quiz|...`）。
 
@@ -297,7 +324,7 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 .\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
-当前 63 个测试全部通过（`test_tokenizer.py`、`test_model.py`、`test_prepare.py`、`test_importance.py`、`test_cloze.py`、`test_review.py`、`test_api.py`，以及新增的 `test_device.py`、`test_profile.py`、`test_train.py`）。这些测试覆盖设备解析与环境变量选择、通用 profile 校验与合成书籍解析、无章节语料的训练验证集回退、背题 token 重要度、自定义挖空和背题接口不写进度。
+当前 65 个测试全部通过（`test_tokenizer.py`、`test_model.py`、`test_prepare.py`、`test_importance.py`、`test_cloze.py`、`test_review.py`、`test_api.py`，以及 `test_device.py`、`test_profile.py`、`test_train.py`）。这些测试覆盖设备解析与环境变量选择、通用 profile 校验与合成书籍解析、无章节语料的训练验证集回退、背题 token 重要度、自定义挖空和背题接口不写进度，以及登录/登出/登录保护、用户与书籍注册表、书籍切换、按用户和书隔离进度、数据库重启持久化、缺失书籍处理。
 
 已完成的验证：
 
@@ -305,7 +332,8 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 - 解析器 5 个缺陷逐项修复，补齐 5 条节标题长度标注（共 56 条），并把原书第 1003/1004 行之间的换行错位移回（`data/line_fixes.json`，只记录行号和移动字数，不改输入书）。子代理抽查了随机 10 条可训练正文句、全部 7 条 `list/fragment/damaged`、`questions` 块、`学习要点`/`本章小结` 粘连行、5 个节标题标注，以及换行错位修复；未发现新的误判。原书第 322–334 行的编号条目每条独立成行，按设计保留为 `body`（只有被压平成一段的列表才归入 `list`）；
 - 修复解析器后用最终语料重训：最佳验证损失 3.7272（困惑度 41.6，第 14 轮），20 轮早停，13.3 分钟；
 - 重训后运行 `backend.importance`，`importance.json` 只包含 4143 条可训练句且全部有 `novelty`；子代理复查了修复后的前 10/后 10 与 MMR 学习顺序：前 20 全部可训练（19 条 `body` + 1 条 `summary`），无短残句、问句或重复，前 10 均为强军、国家安全、法治等章节的核心论断；`id3543` 已完整（98 字，以“新的征程上”开头）；MMR 前 15 覆盖 8 个章节、相邻句相似度 0.03–0.12、无完全重复；后 10 为 7–13 字的低信息口号/答句，作为“最不重要”合理；
-- 启动真实服务后，`scripts/smoke_test.py` 的 71 项检查全部通过：覆盖 `/api/health`、`/api/book`、`/api/sentences`、`/api/cloze`、`/api/cloze/check`、`/api/queue`、`/api/review`，以及背题接口的 token 重要度字段、随机/指定句子、自定义挖空、判题和进度不变断言；`blanks_seen=[2,2,3,3,5,5]`。
+- 启动真实服务后，`scripts/smoke_test.py` 的 80 项检查全部通过（默认目标已改为 `http://127.0.0.1:6000`）：覆盖登录保护、登录/me/登出、默认书 `习概` 与书籍列表/切换校验，以及 `/api/health`、`/api/book`、`/api/sentences`、`/api/cloze`、`/api/cloze/check`、`/api/queue`、`/api/review` 和背题接口的 token 重要度字段、随机/指定句子、自定义挖空、判题和进度不变断言；`blanks_seen=[2,2,3,3,5,5]`。脚本每次用 `smoke_<时间戳>` 新建一个测试用户，不触碰已有用户进度。
+- 无头 Chrome 实际操作登录/退出、复习评分和书籍切换（临时登记同数据的第二本书，结束后清理）：17 项检查全部通过，0 个页面异常、0 个控制台错误。验证了首次登录、普通复习写入数据库、设置页把书切换到另一本后进度为 0、切回“习概”后原进度恢复、第二个用户看不到第一个用户的进度、退出后重新登录进度仍在。由于 Chrome 阻止直接访问 6000 端口，浏览器自动测试启动 Chrome 时加了 `--explicitly-allowed-ports=6000`；另外在安全端口 8000 上验证了不带该参数的普通访问。
 - 无头 Chrome 实际点击前端完成 43 项检查并全部通过：四页签、复习的“出题 → 作答 → 判题 → 看答案 → 评分 → 下一题”、设置切换选择题型、浏览页背题入口、背题页签的 token 多档着色、任意选择 token 挖空、答错反馈、看答案、重新选词后再挖、上一句/下一句/随机换句，以及背题前后 `/api/progress` 完全一致；0 个页面异常、0 个控制台错误。测试结束后已清空本轮测试写入的复习进度。
 
 尚未验证/已知限制：
@@ -315,3 +343,4 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 - `body` 中仍有少量非自足句型：14 条以问号结尾且同句无答案的可训练句、184 条短于 15 字的句子、3 组完全重复文本（共 6 条）。它们的学习顺序排名都靠后（前 15 未受影响），本次未改动解析类别，也未在 importance 中去重或过滤问句；
 - 分数排序的前列集中在第 13、14 章（前 10 有 7 条第 14 章，前 20 有 18 条第 13/14 章）；MMR 前 15 覆盖 8 章但未设置章节配额，如需更均衡可按章归一化或加配额；
 - 界面主要按桌面浏览器设计，未专门适配手机窄屏。
+- 登录系统没有密码和权限模型，只适合本机/受信任内网；多用户之间是应用层面的数据隔离，不是抵御恶意访问的安全边界。服务默认为单进程 SQLite 访问，未针对高并发多实例部署做验证。

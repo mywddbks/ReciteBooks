@@ -21,6 +21,18 @@ DATA_DIR = _env_path("DATA_DIR", ROOT / "data")
 MODEL_DIR = _env_path("MODEL_DIR", ROOT / "models")
 FRONTEND_DIR = ROOT / "frontend"
 
+# 应用数据库（用户、登录会话、书籍目录和各用户进度）。
+# 默认独立于 DATA_DIR，这样流水线给其它书生成数据时只需改 DATA_DIR/MODEL_DIR，
+# 不会误连到另一个数据库；需要隔离时用 APP_DB_PATH 显式覆盖。
+APP_DB_PATH = _env_path("APP_DB_PATH", ROOT / "data" / "app.db")
+
+# 默认书籍：现有 data/ 与 models/ 里的书在应用里显示为“习概”
+DEFAULT_BOOK_ID = "xigai"
+DEFAULT_BOOK_NAME = "习概"
+
+# 服务监听端口（默认 6000，可用 PORT 环境变量覆盖）
+PORT = int(os.environ.get("PORT", "6000"))
+
 # 由流水线生成的文件
 SENTENCES_PATH = DATA_DIR / "sentences.json"
 IMPORTANCE_PATH = DATA_DIR / "importance.json"
@@ -31,3 +43,7 @@ USER_DICT_PATH = DATA_DIR / "user_dict.txt"
 TOKENIZER_PATH = MODEL_DIR / "tokenizer.json"
 CHECKPOINT_PATH = MODEL_DIR / "tinygpt.pt"
 TRAIN_LOG_PATH = MODEL_DIR / "train_log.jsonl"
+
+# 旧的单用户 JSON 进度文件，仅保留给 ProgressStore 兼容/测试使用；
+# Web 应用的进度已经改为保存在 APP_DB_PATH 指向的 SQLite 数据库中。
+PROGRESS_PATH = DATA_DIR / "progress.json"
