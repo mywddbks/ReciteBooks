@@ -37,7 +37,7 @@ python -m pip --python .\.venv\Scripts\python.exe install --upgrade pip
 # 3. 计算句子重要性，写出 data/importance.json 与 data/idf.json
 .\.venv\Scripts\python.exe -m backend.importance
 
-# 4. 启动服务，浏览器打开 http://127.0.0.1:6000
+# 4. 启动服务，浏览器打开 http://127.0.0.1:8080
 .\.venv\Scripts\python.exe -m backend.app
 # 或者
 .\run.ps1
@@ -65,13 +65,11 @@ Linux 上需要重新创建 Linux 版的 `.venv`（Windows 的 `.venv` 不能跨
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ./run.sh
-# 需要避开浏览器对 6000 端口的限制时：
+# 需要修改端口时：
 PORT=8000 ./run.sh
 ```
 
-默认监听 `127.0.0.1:6000`，可用 `PORT` 环境变量修改端口（例如 `$env:PORT = "6001"`）。
-
-> **浏览器端口提示**：Chrome / Edge / Firefox 会把 6000 当作不安全端口（X11），直接打开 `http://127.0.0.1:6000` 可能显示 `ERR_UNSAFE_PORT`。这不是服务没启动。遇到时用安全端口启动即可，例如 `$env:PORT = "8000"; .\.venv\Scripts\python.exe -m backend.app`，然后打开 `http://127.0.0.1:8000`（`scripts/smoke_test.py` 也可用 `--base-url` 指向该端口）。本仓库仍按需求把默认端口设为 6000。
+默认监听 `127.0.0.1:8080`，可用 `PORT` 环境变量修改端口（例如 `$env:PORT = "8000"`）。
 
 `backend.prepare` 默认只依赖 `book_processed.txt` 和 `data/section_overrides.json`；传 `--book` / `--train-book` 可以分别指定考题书和训练书。`backend.importance` 检测到模型权重时会用语言模型计算新颖度，检测不到时会自动退化为其余三个特征（也可显式加 `--no-lm`）。
 
@@ -361,7 +359,7 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 - 解析器 5 个缺陷逐项修复，补齐 5 条节标题长度标注（共 56 条），并把原书第 1003/1004 行之间的换行错位移回（`data/line_fixes.json`，只记录行号和移动字数，不改输入书）。子代理抽查了随机 10 条可训练正文句、全部 7 条 `list/fragment/damaged`、`questions` 块、`学习要点`/`本章小结` 粘连行、5 个节标题标注，以及换行错位修复；未发现新的误判。原书第 322–334 行的编号条目每条独立成行，按设计保留为 `body`（只有被压平成一段的列表才归入 `list`）；
 - 修复解析器后用最终语料重训：最佳验证损失 3.7272（困惑度 41.6，第 14 轮），20 轮早停，13.3 分钟；
 - 重训后运行 `backend.importance`，`importance.json` 只包含 4143 条可训练句且全部有 `novelty`；子代理复查了修复后的前 10/后 10 与 MMR 学习顺序：前 20 全部可训练（19 条 `body` + 1 条 `summary`），无短残句、问句或重复，前 10 均为强军、国家安全、法治等章节的核心论断；`id3543` 已完整（98 字，以“新的征程上”开头）；MMR 前 15 覆盖 8 个章节、相邻句相似度 0.03–0.12、无完全重复；后 10 为 7–13 字的低信息口号/答句，作为“最不重要”合理；
-- 启动真实服务后，`scripts/smoke_test.py` 的 82 项检查全部通过（默认目标为 `http://127.0.0.1:6000`）：覆盖登录保护、登录/me/登出、默认书 `习概` 与书籍列表/切换校验、`/api/book` 的考题书与训练书来源，以及 `/api/health`、`/api/sentences`、`/api/cloze`、`/api/cloze/check`、`/api/queue`、`/api/review` 和背题接口的 token 重要度字段、随机/指定句子、自定义挖空、判题和进度不变断言；`blanks_seen=[2,2,3,3,5,5]`。脚本每次用 `smoke_<时间戳>` 新建一个测试用户，不触碰已有用户进度。
+- 启动真实服务后，`scripts/smoke_test.py` 的 82 项检查全部通过（默认目标为 `http://127.0.0.1:8080`）：覆盖登录保护、登录/me/登出、默认书 `习概` 与书籍列表/切换校验、`/api/book` 的考题书与训练书来源，以及 `/api/health`、`/api/sentences`、`/api/cloze`、`/api/cloze/check`、`/api/queue`、`/api/review` 和背题接口的 token 重要度字段、随机/指定句子、自定义挖空、判题和进度不变断言；`blanks_seen=[2,2,3,3,5,5]`。脚本每次用 `smoke_<时间戳>` 新建一个测试用户，不触碰已有用户进度。
 - 无头 Chrome 实际操作登录/退出、复习评分和书籍切换（临时登记同数据的第二本书，结束后清理）：17 项检查全部通过，0 个页面异常、0 个控制台错误。验证了首次登录、普通复习写入数据库、设置页把书切换到另一本后进度为 0、切回“习概”后原进度恢复、第二个用户看不到第一个用户的进度、退出后重新登录进度仍在。由于 Chrome 阻止直接访问 6000 端口，浏览器自动测试启动 Chrome 时加了 `--explicitly-allowed-ports=6000`；另外在安全端口 8000 上验证了不带该参数的普通访问。
 - 无头 Chrome 实际点击前端完成 43 项检查并全部通过：四页签、复习的“出题 → 作答 → 判题 → 看答案 → 评分 → 下一题”、设置切换选择题型、浏览页背题入口、背题页签的 token 多档着色、任意选择 token 挖空、答错反馈、看答案、重新选词后再挖、上一句/下一句/随机换句，以及背题前后 `/api/progress` 完全一致；0 个页面异常、0 个控制台错误。测试结束后已清空本轮测试写入的复习进度。
 

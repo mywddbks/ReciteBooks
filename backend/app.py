@@ -1,9 +1,9 @@
 """FastAPI 后端：登录、多书籍、句子、挖空题目、判题和按用户保存的复习进度。
 
 启动：
-    python -m backend.app            # 然后打开 http://127.0.0.1:6000
+    python -m backend.app            # 然后打开 http://127.0.0.1:8080
 或：
-    uvicorn backend.app:app --port 6000
+    uvicorn backend.app:app --port 8080
 
 数据来自每本书各自的数据目录（sentences.json、importance.json、idf.json 与 models/）。
 用户、会话、书籍目录和各用户进度保存在 data/app.db（SQLite）里。
@@ -717,7 +717,7 @@ def main() -> None:
     if config.PORT == 6000:
         print(
             "提示：Chrome/Edge/Firefox 通常把 6000 端口视为不安全端口（ERR_UNSAFE_PORT）；"
-            "如果浏览器打不开页面，请设置 PORT=8000 后重新启动。"
+            "如果浏览器打不开页面，请改用其他端口重新启动。"
         )
     uvicorn.run("backend.app:app", host="127.0.0.1", port=config.PORT)
 

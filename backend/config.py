@@ -30,8 +30,8 @@ APP_DB_PATH = _env_path("APP_DB_PATH", ROOT / "data" / "app.db")
 DEFAULT_BOOK_ID = "xigai"
 DEFAULT_BOOK_NAME = "习概"
 
-# 服务监听端口（默认 6000，可用 PORT 环境变量覆盖）
-PORT = int(os.environ.get("PORT", "6000"))
+# 服务监听端口（默认 8080，可用 PORT 环境变量覆盖）
+PORT = int(os.environ.get("PORT", "8080"))
 
 # 由流水线生成的文件。
 # SENTENCES_PATH 是考题/背诵书；TRAIN_SENTENCES_PATH 是训练书。

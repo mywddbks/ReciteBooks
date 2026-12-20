@@ -3,7 +3,7 @@
 只输出检查项、数量和通过/失败，不打印书籍正文。
 
 用法：
-    .\\.venv\\Scripts\\python.exe -m scripts.smoke_test --base-url http://127.0.0.1:6000
+    .\\.venv\\Scripts\\python.exe -m scripts.smoke_test --base-url http://127.0.0.1:8080
 """
 from __future__ import annotations
 
