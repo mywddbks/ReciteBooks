@@ -773,39 +773,103 @@ def prepare(
     overrides_path: Path | str | None = None,
     line_fixes_path: Path | str | None = None,
     profile: BookProfile | str | Path | dict[str, Any] | None = None,
+    *,
+    train_book_path: Path | str | None = None,
+    train_overrides_path: Path | str | None = None,
+    train_line_fixes_path: Path | str | None = None,
+    train_profile: BookProfile | str | Path | dict[str, Any] | None = None,
 ) -> dict:
-    """读取书籍 → 解析 → 写 sentences.json 和 tokenizer.json。返回解析结果。"""
+    """读取训练书和考题书 → 解析 → 写句子数据与词表。
+
+    ``book_path`` 是考题（背诵）书；``train_book_path`` 省略时，同一个文件
+    同时作为训练集和考题。只输入一本书时，两个句子文件内容相同，词表也由
+    它统计；输入两本书时，``sentences.json`` 保存考题书，``train_sentences.json``
+    保存训练书，``tokenizer.json`` 只根据训练书统计，模型也只在训练书上训练。
+
+    返回考题书的解析结果，顶层附带 ``train_book``、``exam_book``、
+    ``train_profile`` 和 ``train_stats`` 供调用方和页面展示使用。
+    """
     profile = get_profile(profile)
-    text = read_book(book_path)
+    exam_path = Path(book_path)
+    text = read_book(exam_path)
     overrides = load_overrides(overrides_path) if profile.section_title_mode == "override" else {}
-    result = parse_book(
+    exam_result = parse_book(
         text,
         overrides,
         load_line_transfers(line_fixes_path),
         profile=profile,
     )
-    result["book"] = Path(book_path).name
-    result["profile"] = profile.name
+    exam_result["book"] = exam_path.name
+    exam_result["profile"] = profile.name
 
-    config.SENTENCES_PATH.parent.mkdir(parents=True, exist_ok=True)
-    config.SENTENCES_PATH.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    reuse_exam = train_book_path is None
+    if not reuse_exam:
+        train_path = Path(train_book_path)
+        reuse_exam = (
+            train_profile is None
+            and train_overrides_path is None
+            and train_line_fixes_path is None
+            and train_path.expanduser().resolve() == exam_path.expanduser().resolve()
+        )
+    if reuse_exam:
+        train_path = exam_path
+        train_result = exam_result
+    else:
+        train_path = Path(train_book_path)
+        train_profile_obj = get_profile(train_profile) if train_profile is not None else profile
+        train_overrides = (
+            load_overrides(train_overrides_path)
+            if train_profile_obj.section_title_mode == "override"
+            else {}
+        )
+        train_result = parse_book(
+            read_book(train_path),
+            train_overrides,
+            load_line_transfers(train_line_fixes_path),
+            profile=train_profile_obj,
+        )
+        train_result["book"] = train_path.name
+        train_result["profile"] = train_profile_obj.name
 
+    # 词表和模型都必须只来自训练书；考题书只影响题目、重要性和学习顺序。
     tokenizer = Tokenizer.build(
-        [it["text"] for it in result["sentences"] if it["trainable"]], min_freq=1
+        [it["text"] for it in train_result["sentences"] if it["trainable"]], min_freq=1
     )
     tokenizer.save(config.TOKENIZER_PATH)
-    result["stats"]["vocab"] = tokenizer.vocab_size
-    result["stats"]["tokens"] = sum(
-        len(tokenizer.encode(it["text"])) for it in result["sentences"] if it["trainable"]
+
+    for result in (exam_result, train_result):
+        result["stats"]["vocab"] = tokenizer.vocab_size
+        result["stats"]["tokens"] = sum(
+            len(tokenizer.encode(it["text"])) for it in result["sentences"] if it["trainable"]
+        )
+        result["exam_book"] = exam_path.name
+        result["train_book"] = train_path.name
+
+    config.SENTENCES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    config.TRAIN_SENTENCES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    exam_result["train_profile"] = train_result["profile"]
+    exam_result["train_stats"] = dict(train_result["stats"])
+    config.SENTENCES_PATH.write_text(json.dumps(exam_result, ensure_ascii=False), encoding="utf-8")
+    config.TRAIN_SENTENCES_PATH.write_text(
+        json.dumps(train_result, ensure_ascii=False), encoding="utf-8"
     )
-    # 统计补全后再写一次
-    config.SENTENCES_PATH.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-    return result
+    return exam_result
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="清洗书籍并切分成句子")
-    parser.add_argument("--book", default=str(config.BOOK_PATH))
+    parser = argparse.ArgumentParser(description="清洗训练书和考题书并切分成句子")
+    parser.add_argument(
+        "--book",
+        "--exam-book",
+        dest="book",
+        default=str(config.BOOK_PATH),
+        help="考题/背诵书；只传这一本书时它同时作为训练集和考题",
+    )
+    parser.add_argument(
+        "--train-book",
+        default=None,
+        help="训练用书；省略时与 --book 为同一本书",
+    )
     parser.add_argument(
         "--overrides",
         default=None,
@@ -819,27 +883,108 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--profile",
         default=None,
-        help="书籍排版配置 JSON（见 profiles/plain.json）；不指定则使用内置的默认书规则",
+        help="考题书的排版配置 JSON（见 profiles/plain.json）；不指定则使用内置的默认书规则",
+    )
+    parser.add_argument(
+        "--train-profile",
+        default=None,
+        help="训练书的排版配置；省略时沿用考题书的配置（同一本书时完全复用解析结果）",
+    )
+    parser.add_argument(
+        "--train-overrides",
+        default=None,
+        help="训练书的节标题长度标注文件；显式给出 --train-profile 时不会自动套用默认标注",
+    )
+    parser.add_argument(
+        "--train-line-fixes",
+        default=None,
+        help="训练书的换行错位修正文件；显式给出 --train-profile 时不会自动套用默认标注",
     )
     args = parser.parse_args(argv)
     profile = get_profile(args.profile)
+    profile_is_default = args.profile is None or str(args.profile) == "default"
     if args.overrides is not None:
         overrides = args.overrides
-    elif args.profile is None and profile.section_title_mode == "override":
+    elif profile_is_default and profile.section_title_mode == "override":
         overrides = str(config.DATA_DIR / "section_overrides.json")
     else:
         overrides = None
     if args.line_fixes is not None:
         line_fixes = args.line_fixes
-    elif args.profile is None:
+    elif profile_is_default:
         line_fixes = str(config.DATA_DIR / "line_fixes.json")
     else:
         line_fixes = None
-    result = prepare(args.book, overrides, line_fixes, profile=profile)
+
+    if args.train_book is None:
+        result = prepare(args.book, overrides, line_fixes, profile=profile)
+    else:
+        same_path = (
+            Path(args.train_book).expanduser().resolve()
+            == Path(args.book).expanduser().resolve()
+        )
+        if (
+            same_path
+            and args.train_profile is None
+            and args.train_overrides is None
+            and args.train_line_fixes is None
+        ):
+            # 显式传了同一本书且没有训练专用标注：与上一行“只传一本书”等价。
+            result = prepare(args.book, overrides, line_fixes, profile=profile)
+        else:
+            train_profile = (
+                get_profile(args.train_profile) if args.train_profile is not None else profile
+            )
+            # data/ 下的自动标注只属于默认书；不能套到另一本书的相同行号上。
+            train_profile_is_default = (
+                (args.train_profile is None and profile_is_default)
+                or (
+                    args.train_profile is not None
+                    and str(args.train_profile) == "default"
+                )
+            )
+            use_train_defaults = (
+                train_profile_is_default
+                and Path(args.train_book).expanduser().resolve()
+                == Path(config.BOOK_PATH).expanduser().resolve()
+            )
+            if args.train_overrides is not None:
+                train_overrides = args.train_overrides
+            elif use_train_defaults and train_profile.section_title_mode == "override":
+                train_overrides = str(config.DATA_DIR / "section_overrides.json")
+            else:
+                train_overrides = None
+            if args.train_line_fixes is not None:
+                train_line_fixes = args.train_line_fixes
+            elif use_train_defaults:
+                train_line_fixes = str(config.DATA_DIR / "line_fixes.json")
+            else:
+                train_line_fixes = None
+            result = prepare(
+                args.book,
+                overrides,
+                line_fixes,
+                profile=profile,
+                train_book_path=args.train_book,
+                train_overrides_path=train_overrides,
+                train_line_fixes_path=train_line_fixes,
+                train_profile=args.train_profile,
+            )
     print(f"profile={profile.name}")
     print(build_parser_stats(result))
     print(f"vocab={result['stats']['vocab']} tokens={result['stats']['tokens']}")
-    print(f"wrote {config.SENTENCES_PATH} and {config.TOKENIZER_PATH}")
+    print(f"train_book={result['train_book']} exam_book={result['exam_book']}")
+    if result["train_book"] != result["book"]:
+        print(f"train_profile={result['train_profile']}")
+        print("train " + build_parser_stats({"stats": result["train_stats"]}))
+        print(
+            f"train_vocab={result['train_stats']['vocab']} "
+            f"train_tokens={result['train_stats']['tokens']}"
+        )
+    print(
+        f"wrote {config.SENTENCES_PATH}, {config.TRAIN_SENTENCES_PATH} "
+        f"and {config.TOKENIZER_PATH}"
+    )
 
 
 if __name__ == "__main__":

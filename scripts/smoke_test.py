@@ -25,7 +25,8 @@ def main() -> int:
     parser.add_argument("--username", default="")
     args = parser.parse_args()
 
-    sentences = json.loads(config.SENTENCES_PATH.read_text(encoding="utf-8"))["sentences"]
+    book_meta = json.loads(config.SENTENCES_PATH.read_text(encoding="utf-8"))
+    sentences = book_meta["sentences"]
     by_id = {s["id"]: s for s in sentences}
     trainable_ids = {s["id"] for s in sentences if s.get("trainable")}
 
@@ -68,6 +69,11 @@ def main() -> int:
 
         book = client.get("/api/book").json()
         check("book/total", book["total"] == len(trainable_ids))
+        check("book/source_book", book.get("source_book") == book_meta.get("book"))
+        check(
+            "book/train_book",
+            book.get("train_book") == (book_meta.get("train_book") or book_meta.get("book")),
+        )
         check("book/chapters", len(book["chapters"]) >= 17)
         check("book/model_loaded", book["model"]["loaded"] is True)
         check("book/weights", book["weights"] == {

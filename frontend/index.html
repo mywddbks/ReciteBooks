@@ -507,6 +507,8 @@ function renderInfo(book) {
   var m = book.model || {};
   var rows = [];
   rows.push(["句子总数", book.total + " 句"]);
+  if (book.train_book) rows.push(["训练书", book.train_book]);
+  if (book.source_book) rows.push(["考题书", book.source_book]);
   if (m.loaded) {
     rows.push(["语言模型", "已加载 · " + (m.params ? m.params.toLocaleString() + " 参数 · " : "") +
       "验证集困惑度 " + (m.val_loss ? Math.exp(m.val_loss).toFixed(1) : "?") + " · 上下文 " + m.block_size + " 字"]);

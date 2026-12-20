@@ -2,7 +2,7 @@
 
 这是一个本地运行的背书工具。它做三件事：
 
-1. 把一本已经处理好换行的电子书解析成句子，并在这些句子上从零训练一个小型 GPT；
+1. 把已经处理好换行的电子书解析成句子，并在这些句子上从零训练一个小型 GPT；可以输入两本书，分别作为训练集和考题，只输入一本时同一本书同时承担两种角色；
 2. 用「中心度 + 关键词密度 + 新颖度 + 位置先验」四个特征给每句可训练的句子计算重要性，并排出少重复的学习顺序；
 3. 通过挖空（填空题 / 选择题）帮助记忆书中内容：既可以按 SM-2 进度「复习」，也可以在「背题」模式里随时对任意句子、任意 token 挖空练习（不记进度）。背后是 FastAPI，前端是一个单文件 HTML 应用。
 
@@ -28,7 +28,7 @@ python -m pip --python .\.venv\Scripts\python.exe install --upgrade pip
 需要把原始书籍放在工作区根目录的 `book_processed.txt`（约 72 万字节，`data/section_overrides.json` 中记录了 56 处“第X节”标题的长度标注，`data/line_fixes.json` 记录了 1 处上游换行错位）。然后按顺序运行：
 
 ```powershell
-# 1. 清洗、分句并生成 data/sentences.json 与 models/tokenizer.json
+# 1. 清洗、分句并生成 data/sentences.json、data/train_sentences.json 与 models/tokenizer.json
 .\.venv\Scripts\python.exe -m backend.prepare
 
 # 2. 训练 TinyGPT，写出 models/tinygpt.pt 与 models/train_log.jsonl
@@ -45,6 +45,20 @@ python -m pip --python .\.venv\Scripts\python.exe install --upgrade pip
 .\run.bat
 ```
 
+默认这份 `book_processed.txt` 既是训练书也是考题书，上面三步就够了。要用一本训练、另一本出题，在 `prepare` 时多传一个 `--train-book`：
+
+```powershell
+# --book 是考题/背诵书（省略时用默认书），--train-book 是训练书
+.\.venv\Scripts\python.exe -m backend.prepare --book "D:\books\exam.txt" --train-book "D:\books\train.txt"
+
+# 之后照常训练和启动；train 会优先读取 train_sentences.json，app 与 importance 读取 sentences.json
+.\.venv\Scripts\python.exe -m backend.train
+.\.venv\Scripts\python.exe -m backend.importance
+.\.venv\Scripts\python.exe -m backend.app
+```
+
+两本书时，`data/sentences.json` 保存**考题书**，`data/train_sentences.json` 保存**训练书**，两者分别记录 `book`（考题）、`exam_book` 和 `train_book`；`models/tokenizer.json` **只根据训练书**的可训练句子生成，模型也只用训练书训练。`backend.importance` 给考题书打重要性分；它使用训练书得到的词表和模型计算考题书的新颖度，考题书中不在训练词表里的字/词会映射为 `<unk>`，这是预期行为。只给 `--book`（或不传 `--train-book`）时两个句子文件内容一致，和旧版单书流程相同。换训练书或考题书后要重新运行相应的 `prepare → train → importance` 步骤；详细换书流程见下文“兼容其它书籍”。
+
 Linux 上需要重新创建 Linux 版的 `.venv`（Windows 的 `.venv` 不能跨平台使用），再运行：
 
 ```bash
@@ -59,7 +73,7 @@ PORT=8000 ./run.sh
 
 > **浏览器端口提示**：Chrome / Edge / Firefox 会把 6000 当作不安全端口（X11），直接打开 `http://127.0.0.1:6000` 可能显示 `ERR_UNSAFE_PORT`。这不是服务没启动。遇到时用安全端口启动即可，例如 `$env:PORT = "8000"; .\.venv\Scripts\python.exe -m backend.app`，然后打开 `http://127.0.0.1:8000`（`scripts/smoke_test.py` 也可用 `--base-url` 指向该端口）。本仓库仍按需求把默认端口设为 6000。
 
-`backend.prepare` 只依赖 `book_processed.txt` 和 `data/section_overrides.json`；`backend.importance` 检测到模型权重时会用语言模型计算新颖度，检测不到时会自动退化为其余三个特征（也可显式加 `--no-lm`）。
+`backend.prepare` 默认只依赖 `book_processed.txt` 和 `data/section_overrides.json`；传 `--book` / `--train-book` 可以分别指定考题书和训练书。`backend.importance` 检测到模型权重时会用语言模型计算新颖度，检测不到时会自动退化为其余三个特征（也可显式加 `--no-lm`）。
 
 ## 使用方法
 
@@ -113,9 +127,11 @@ $env:MODEL_DIR = "D:\bookdata\mybook\models"
 .\.venv\Scripts\python.exe -m backend.importance
 ```
 
+如果训练书和考题书不是同一本，在第 3 步使用 `--book` 与 `--train-book` 分开指定（分别传入两份 profile；两个文件可以各自使用 `--profile` / `--train-profile`、`--overrides` / `--train-overrides`、`--line-fixes` / `--train-line-fixes`）。训练书只用于生成词表、训练模型和计算考题的新颖度，考题书只用于生成句子数据、重要性和页面内容。
+
 上面的环境变量只在当前 PowerShell 会话有效；这三步必须使用同一组变量。之后按上一节执行 `backend.books add`，把新书的数据目录和模型目录登记进来，再在页面设置中切换即可，不需要让应用进程带着这组环境变量启动。也可以直接用 `--book` 指定输入书；`DATA_DIR` / `MODEL_DIR` 的覆盖关系见 `backend/config.py`。
 
-4. 换书后必须重新运行 `prepare` → `train` → `importance`：分词器词表、模型、重要性和挖空缓存都依赖新语料。使用默认书时 `prepare` 会自动读取 `data/section_overrides.json` 和 `data/line_fixes.json`；显式指定 `--profile` 时不会自动套用这两个默认书的人工标注（需要时用 `--overrides` / `--line-fixes` 显式传）。
+4. 换书后必须重新运行 `prepare` → `train` → `importance`：分词器词表、模型、重要性和挖空缓存都依赖新语料。使用默认书时 `prepare` 会自动读取 `data/section_overrides.json` 和 `data/line_fixes.json`；显式指定非默认的 `--profile` 时不会自动套用这两个默认书的人工标注（需要时用 `--overrides` / `--line-fixes` 显式传；`--profile default` 与不指定等价）。训练书的标注/配置可分别用 `--train-profile`、`--train-overrides`、`--train-line-fixes` 指定，默认书作为训练书且 `--train-profile` 省略或为 `default` 时同样会自动读取默认标注。`train_sentences.json` 存在时 `backend.train` 优先读取它，`backend.importance` 和 Web 应用始终读取考题的 `sentences.json`；通过 `backend.books add` 登记的书也是如此。
 
 ### profile 字段
 
@@ -181,6 +197,8 @@ $env:MODEL_DIR = "D:\bookdata\mybook\models"
 
 `data/section_overrides.json` 保存了 56 行“第X节”标题的长度标注；`data/line_fixes.json` 保存了 1 处上游换行错位修正（只记录行号和移动字数，不保存正文）。两者都是复现分句结果所必需的输入，因此提交到仓库；`book_processed.txt` 和生成的数据文件不提交。
 
+`backend.prepare` 总会同时写出 `data/sentences.json`（考题书）与 `data/train_sentences.json`（训练书）；只输入一本书时两个文件内容相同，顶层都带 `book`、`exam_book`、`train_book` 元数据。旧目录里没有 `train_sentences.json` 时，`backend.train` 自动回退到 `sentences.json`。
+
 ### 当前解析结果
 
 修复解析器并补齐 5 条节标题标注后，`backend.prepare` 的输出：
@@ -199,7 +217,7 @@ vocab=2238 tokens=232239
 
 ### 分词器
 
-`backend/tokenizer.py` 是逐字 tokenizer：汉字逐字成 token，拉丁词和数字串各成一个 token，标点逐个成 token，另有 `<pad>`、`<bos>`、`<eos>`。词表共 2238 个 token。
+`backend/tokenizer.py` 是逐字 tokenizer：汉字逐字成 token，拉丁词和数字串各成一个 token，标点逐个成 token，另有 `<pad>`、`<bos>`、`<eos>`。词表只由训练书的可训练句子生成（默认单书语料下共 2238 个 token）。
 
 ### 模型结构
 
@@ -223,7 +241,7 @@ vocab=2238 tokens=232239
 
 验证情况：`tests/test_device.py` 覆盖了设备解析、无 GPU 时显式请求 CUDA/MPS 报错、`MODEL_DEVICE` 环境变量、CPU 评分器；完整的 CPU 训练/评分流程已实际跑通。开发机安装的是 `torch 2.14.1+cpu` 且没有 GPU，因此**没有在真实 GPU 上跑过训练或推理**。
 
-语料格式为 `<bos> 句子 <eos> <bos> 句子 <eos> ...`，只用可训练句子（`body` / `summary` / `keypoint`），标题、思考题、出处等不进语料。评分时在“上文 + `<eos>`”后固定插入 `<bos>`，与训练分布一致。
+语料格式为 `<bos> 句子 <eos> <bos> 句子 <eos> ...`，只用可训练句子（`body` / `summary` / `keypoint`），标题、思考题、出处等不进语料。训练数据读取 `data/train_sentences.json`（没有时回退 `data/sentences.json`）。评分时在“上文 + `<eos>`”后固定插入 `<bos>`，与训练分布一致。
 
 ### 训练结果
 
@@ -233,7 +251,7 @@ vocab=2238 tokens=232239
 
 ## 句子重要性方法（`backend/importance.py`）
 
-目标是给每句**可训练句子**（`body` / `summary` / `keypoint`，共 4143 句）一个 `[0, 1]` 的“值得背的程度”，并排出覆盖这些句子、少重复的学习顺序。标题、引语出处、思考题、残片等不可训练条目只作为解析上下文，不参与重要性排名，也不进入 MMR。默认权重：
+目标是给考题书 `data/sentences.json` 中每句**可训练句子**（`body` / `summary` / `keypoint`，默认书共 4143 句）一个 `[0, 1]` 的“值得背的程度”，并排出覆盖这些句子、少重复的学习顺序。标题、引语出处、思考题、残片等不可训练条目只作为解析上下文，不参与重要性排名，也不进入 MMR。默认权重：
 
 ```
 score = 0.35 * P(中心度)
@@ -309,7 +327,7 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 | GET | `/api/books` | 已登记书籍列表、当前书、是否存在数据 |
 | POST | `/api/books/select` | 切换当前用户的当前书（JSON：`{"book_id": "..."}`）；数据不完整返回 503 |
 | GET | `/api/health` | 服务与数据就绪状态，含实际推理设备；未登录时只返回基本服务状态，登录后返回当前书和用户信息 |
-| GET | `/api/book` | 当前书的统计、章节、模型与权重信息、当前用户在该书的进度；`model.device` 为实际推理设备 |
+| GET | `/api/book` | 当前书的统计、章节、模型与权重信息、当前用户在该书的进度；`source_book` / `train_book` 分别给出考题书与训练书来源，`model.device` 为实际推理设备 |
 | GET | `/api/sentences` | 句子列表（order、chapter、q、status、limit、offset） |
 | GET | `/api/sentences/{id}` | 句子详情与重要性特征 |
 | POST | `/api/cloze` | 出一组挖空题（sentence_ids、difficulty、mode、n_blanks） |
@@ -334,15 +352,16 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 .\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
-当前 65 个测试全部通过（`test_tokenizer.py`、`test_model.py`、`test_prepare.py`、`test_importance.py`、`test_cloze.py`、`test_review.py`、`test_api.py`，以及 `test_device.py`、`test_profile.py`、`test_train.py`）。这些测试覆盖设备解析与环境变量选择、通用 profile 校验与合成书籍解析、无章节语料的训练验证集回退、背题 token 重要度、自定义挖空和背题接口不写进度，以及登录/登出/登录保护、用户与书籍注册表、书籍切换、按用户和书隔离进度、数据库重启持久化、缺失书籍处理。
+当前 71 个测试全部通过（`test_tokenizer.py`、`test_model.py`、`test_prepare.py`、`test_importance.py`、`test_cloze.py`、`test_review.py`、`test_api.py`，以及 `test_device.py`、`test_profile.py`、`test_train.py`）。这些测试覆盖设备解析与环境变量选择、通用 profile 校验与合成书籍解析、无章节语料的训练验证集回退、训练书/考题书双输入与单输入、训练数据文件回退、`/api/book` 的书目来源、背题 token 重要度、自定义挖空和背题接口不写进度，以及登录/登出/登录保护、用户与书籍注册表、书籍切换、按用户和书隔离进度、数据库重启持久化、缺失书籍处理。
 
 已完成的验证：
 
 - `backend.prepare` 连续运行两次，`data/sentences.json` 和 `models/tokenizer.json` 的 SHA256 均不变；输出为 `items=4507 trainable=4143 chars=232815`，词表 2238、token 232,239；
+- 双书输入（合成训练书含“鑫”标记、考题书含“淼”标记，独立临时目录）实跑 `prepare → train → importance` 全部成功：`sentences.json` 只含考题书、`train_sentences.json` 只含训练书，词表只含训练标记不含考题标记，训练日志显示读取 `train_sentences.json`，重要性只给考题书的 20 个可训练句打分且全部有 `novelty`；默认单书 `prepare` 重跑仍为 `items=4507 trainable=4143 chars=232815`，两份句子文件内容相同且带 `train_book=book_processed.txt` 元数据；
 - 解析器 5 个缺陷逐项修复，补齐 5 条节标题长度标注（共 56 条），并把原书第 1003/1004 行之间的换行错位移回（`data/line_fixes.json`，只记录行号和移动字数，不改输入书）。子代理抽查了随机 10 条可训练正文句、全部 7 条 `list/fragment/damaged`、`questions` 块、`学习要点`/`本章小结` 粘连行、5 个节标题标注，以及换行错位修复；未发现新的误判。原书第 322–334 行的编号条目每条独立成行，按设计保留为 `body`（只有被压平成一段的列表才归入 `list`）；
 - 修复解析器后用最终语料重训：最佳验证损失 3.7272（困惑度 41.6，第 14 轮），20 轮早停，13.3 分钟；
 - 重训后运行 `backend.importance`，`importance.json` 只包含 4143 条可训练句且全部有 `novelty`；子代理复查了修复后的前 10/后 10 与 MMR 学习顺序：前 20 全部可训练（19 条 `body` + 1 条 `summary`），无短残句、问句或重复，前 10 均为强军、国家安全、法治等章节的核心论断；`id3543` 已完整（98 字，以“新的征程上”开头）；MMR 前 15 覆盖 8 个章节、相邻句相似度 0.03–0.12、无完全重复；后 10 为 7–13 字的低信息口号/答句，作为“最不重要”合理；
-- 启动真实服务后，`scripts/smoke_test.py` 的 80 项检查全部通过（默认目标已改为 `http://127.0.0.1:6000`）：覆盖登录保护、登录/me/登出、默认书 `习概` 与书籍列表/切换校验，以及 `/api/health`、`/api/book`、`/api/sentences`、`/api/cloze`、`/api/cloze/check`、`/api/queue`、`/api/review` 和背题接口的 token 重要度字段、随机/指定句子、自定义挖空、判题和进度不变断言；`blanks_seen=[2,2,3,3,5,5]`。脚本每次用 `smoke_<时间戳>` 新建一个测试用户，不触碰已有用户进度。
+- 启动真实服务后，`scripts/smoke_test.py` 的 82 项检查全部通过（默认目标为 `http://127.0.0.1:6000`）：覆盖登录保护、登录/me/登出、默认书 `习概` 与书籍列表/切换校验、`/api/book` 的考题书与训练书来源，以及 `/api/health`、`/api/sentences`、`/api/cloze`、`/api/cloze/check`、`/api/queue`、`/api/review` 和背题接口的 token 重要度字段、随机/指定句子、自定义挖空、判题和进度不变断言；`blanks_seen=[2,2,3,3,5,5]`。脚本每次用 `smoke_<时间戳>` 新建一个测试用户，不触碰已有用户进度。
 - 无头 Chrome 实际操作登录/退出、复习评分和书籍切换（临时登记同数据的第二本书，结束后清理）：17 项检查全部通过，0 个页面异常、0 个控制台错误。验证了首次登录、普通复习写入数据库、设置页把书切换到另一本后进度为 0、切回“习概”后原进度恢复、第二个用户看不到第一个用户的进度、退出后重新登录进度仍在。由于 Chrome 阻止直接访问 6000 端口，浏览器自动测试启动 Chrome 时加了 `--explicitly-allowed-ports=6000`；另外在安全端口 8000 上验证了不带该参数的普通访问。
 - 无头 Chrome 实际点击前端完成 43 项检查并全部通过：四页签、复习的“出题 → 作答 → 判题 → 看答案 → 评分 → 下一题”、设置切换选择题型、浏览页背题入口、背题页签的 token 多档着色、任意选择 token 挖空、答错反馈、看答案、重新选词后再挖、上一句/下一句/随机换句，以及背题前后 `/api/progress` 完全一致；0 个页面异常、0 个控制台错误。测试结束后已清空本轮测试写入的复习进度。
 

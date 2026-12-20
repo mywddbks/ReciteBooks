@@ -33,8 +33,12 @@ DEFAULT_BOOK_NAME = "习概"
 # 服务监听端口（默认 6000，可用 PORT 环境变量覆盖）
 PORT = int(os.environ.get("PORT", "6000"))
 
-# 由流水线生成的文件
+# 由流水线生成的文件。
+# SENTENCES_PATH 是考题/背诵书；TRAIN_SENTENCES_PATH 是训练书。
+# 只输入一本书时 prepare 会把同一份结果写进两个文件；train.py 优先读训练书，
+# 旧数据没有 train_sentences.json 时回退到 sentences.json。
 SENTENCES_PATH = DATA_DIR / "sentences.json"
+TRAIN_SENTENCES_PATH = DATA_DIR / "train_sentences.json"
 IMPORTANCE_PATH = DATA_DIR / "importance.json"
 IDF_PATH = DATA_DIR / "idf.json"
 PROGRESS_PATH = DATA_DIR / "progress.json"

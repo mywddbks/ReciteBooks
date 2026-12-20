@@ -46,6 +46,7 @@ class BookData:
         self.ready = False
         self.error = ""
         self.book = ""
+        self.train_book = ""
         self.stats: dict = {}
         self.chapters: list[dict] = []
         self.sentences: list[dict] = []
@@ -63,6 +64,7 @@ class BookData:
         self.ready = False
         self.error = ""
         self.book = ""
+        self.train_book = ""
         self.stats = {}
         self.chapters = []
         self.sentences = []
@@ -97,6 +99,7 @@ class BookData:
             return
 
         self.book = book.get("book", "")
+        self.train_book = book.get("train_book") or self.book
         self.stats = book.get("stats", {})
         self.chapters = book.get("chapters", [])
         self.sentences = book["sentences"]
@@ -341,6 +344,7 @@ def _book_payload(ctx: BookContext) -> dict:
         "book": ctx.record["name"],
         "book_id": ctx.record["id"],
         "source_book": ctx.book.book,
+        "train_book": ctx.book.train_book,
         "total": len(ctx.book.trainable_ids),
         "chapters": ctx.book.chapters,
         "stats": ctx.book.stats,

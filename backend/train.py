@@ -330,6 +330,13 @@ def train_model(
     return summary
 
 
+def training_sentences_path() -> Path:
+    """优先读训练书数据；没有 train_sentences.json 的旧目录回退到 sentences.json。"""
+    if config.TRAIN_SENTENCES_PATH.exists():
+        return config.TRAIN_SENTENCES_PATH
+    return config.SENTENCES_PATH
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="在书籍语料上训练小型 GPT")
     parser.add_argument("--epochs", type=int, default=TrainConfig.epochs)
@@ -352,8 +359,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    sentences = json.loads(config.SENTENCES_PATH.read_text(encoding="utf-8"))["sentences"]
+    data_path = training_sentences_path()
+    training_doc = json.loads(data_path.read_text(encoding="utf-8"))
+    sentences = training_doc["sentences"]
     tokenizer = Tokenizer.load(config.TOKENIZER_PATH)
+    print(
+        f"training data: {data_path.name} "
+        f"(train_book={training_doc.get('train_book') or training_doc.get('book') or '?'})"
+    )
     cfg = TrainConfig(
         n_layer=args.n_layer,
         n_head=args.n_head,

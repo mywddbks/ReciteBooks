@@ -355,3 +355,28 @@ def test_books_switch_and_progress_isolation(tmp_path, sample_book):
         assert reloaded.get("/api/progress").json()["reviewed"] == 1
         assert reloaded.post("/api/books/select", json={"book_id": "second"}).status_code == 200
         assert reloaded.get("/api/progress").json()["reviewed"] == 1
+
+
+def test_book_payload_reports_exam_and_train_books(tmp_path, sample_book):
+    data_dir, model_dir = tmp_path / "data", tmp_path / "models"
+    write_book(data_dir, model_dir, sample_book)
+    book = json.loads((data_dir / "sentences.json").read_text(encoding="utf-8"))
+    book["book"] = "exam.txt"
+    book["exam_book"] = "exam.txt"
+    book["train_book"] = "train.txt"
+    (data_dir / "sentences.json").write_text(
+        json.dumps(book, ensure_ascii=False), encoding="utf-8"
+    )
+    state = AppState(
+        db_path=tmp_path / "app.db",
+        default_data_dir=data_dir,
+        default_model_dir=model_dir,
+        default_book_name="习概",
+        default_book_id="xigai",
+    )
+    with TestClient(create_app(state)) as c:
+        login(c, "sources")
+        payload = c.get("/api/book").json()
+        assert payload["book"] == "习概"
+        assert payload["source_book"] == "exam.txt"
+        assert payload["train_book"] == "train.txt"

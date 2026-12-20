@@ -3,6 +3,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.tmp_*/
 
 # 生成的数据与模型；section_overrides.json 是复现分句所需的输入，要提交
 data/*
