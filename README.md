@@ -105,6 +105,33 @@ PORT=8000 ./run.sh
 - 进度按用户和书分别保存，切换书籍不会清空任何进度；每个用户记住自己的当前书籍。不同用户之间的进度也互不可见。浏览器里的“重新加载数据”只重载当前书；设置页的清空进度只清空当前用户的当前书。
 - 删除 `data/app.db` 会同时删除所有用户和进度，并在下次启动时重新登记默认书；只想重置进度时，请在设置页使用清空按钮。
 
+### 已接入的《思想道德与法治》
+
+本应用已登记第二本书 **思想道德与法治**（id `sixiang`）。启动服务后，在设置页“书籍”下拉框选择它即可使用，无需重启；它使用独立的数据、词表、模型和复习进度，不影响默认书“习概”。
+
+原始 OCR 文件 `sxddyfz.txt` 不改动。`backend.sixiang` 会核对该版本并生成只保留正文的派生文本，专用排版配置为 `profiles/sixiang.json`。从仓库根目录按以下顺序可完整重建（环境变量只在当前 PowerShell 会话生效）：
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.sixiang --book sxddyfz.txt --out bookdata\sixiang\book_clean.txt
+
+$env:DATA_DIR  = "$PWD\bookdata\sixiang\data"
+$env:MODEL_DIR = "$PWD\bookdata\sixiang\models"
+.\.venv\Scripts\python.exe -m backend.prepare --book bookdata\sixiang\book_clean.txt --profile profiles\sixiang.json
+.\.venv\Scripts\python.exe -m backend.train --device auto
+.\.venv\Scripts\python.exe -m backend.importance
+```
+
+派生文本为 1,944 行，解析出 3,337 条句子，其中 3,125 条可训练正文共 151,156 字；词表 2,482，训练 token 150,485。清洗只做有原始行号锚点的定点隔离和校订：包括重复采集页、损坏的 OCR 图表、混入句中的页眉与页码点串，以及使正文接合更完整的标题拆分；无法可靠恢复的 OCR 区域不进入训练语料。独立质检子代理已复核最终派生文本和 `sentences.json`，确认噪声不进入训练集、关键正文完整保留、未误删正常正文（PASS）。
+
+本机已完成该书的 CPU 训练与重要度计算：模型 2,280,960 参数，验证集为留出的第 2 章，共训练 17 个 epoch 后早停，最佳验证损失 4.3377（epoch 11，验证困惑度 76.54）；重要度已覆盖全部 3,125 条可训练句子。真实 HTTP 接口也已验收：切换到 `sixiang` 后模型加载成功，健康检查报告 3,125 条句子，按学习顺序/重要度取句、搜索、普通挖空判分、随机背题及自定义挖空均正常，且背题与普通挖空不写入复习进度。
+
+新书只需登记一次；本机 `data/app.db` 已完成登记。换一台机器或重置数据库后可执行：
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.books add --id sixiang --name "思想道德与法治" --data-dir "$PWD\bookdata\sixiang\data" --model-dir "$PWD\bookdata\sixiang\models"
+.\.venv\Scripts\python.exe -m backend.books list
+```
+
 ## 兼容其它书籍
 
 本仓库默认的解析规则、栏目名和正则都是围绕当前这本政治理论教材写的；换书时不要把这本书的特殊规则当成通用规则，而是写一份**书籍排版配置（profile）**。配置机制在 `backend/prepare.py` 中，已提供 `profiles/plain.json` 作为常见纯文本教材的示例。
@@ -350,7 +377,7 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 .\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
-当前 71 个测试全部通过（`test_tokenizer.py`、`test_model.py`、`test_prepare.py`、`test_importance.py`、`test_cloze.py`、`test_review.py`、`test_api.py`，以及 `test_device.py`、`test_profile.py`、`test_train.py`）。这些测试覆盖设备解析与环境变量选择、通用 profile 校验与合成书籍解析、无章节语料的训练验证集回退、训练书/考题书双输入与单输入、训练数据文件回退、`/api/book` 的书目来源、背题 token 重要度、自定义挖空和背题接口不写进度，以及登录/登出/登录保护、用户与书籍注册表、书籍切换、按用户和书隔离进度、数据库重启持久化、缺失书籍处理。
+当前 75 个测试全部通过（`test_tokenizer.py`、`test_model.py`、`test_prepare.py`、`test_sixiang.py`、`test_importance.py`、`test_cloze.py`、`test_review.py`、`test_api.py`，以及 `test_device.py`、`test_profile.py`、`test_train.py`）。这些测试覆盖设备解析与环境变量选择、通用 profile 校验与合成书籍解析、《思想道德与法治》的版本校验与派生清洗、无章节语料的训练验证集回退、训练书/考题书双输入与单输入、训练数据文件回退、`/api/book` 的书目来源、背题 token 重要度、自定义挖空和背题接口不写进度，以及登录/登出/登录保护、用户与书籍注册表、书籍切换、按用户和书隔离进度、数据库重启持久化、缺失书籍处理。
 
 已完成的验证：
 

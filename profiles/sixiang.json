@@ -1,0 +1,21 @@
+{
+  "name": "sixiang",
+  "labels": {
+    "思考讨论": "questions",
+    "文献阅读": "questions"
+  },
+  "chapter_re": "^(?:绪论|第[一二三四五六七八九十百千零〇两\\d]+章)",
+  "section_re": "^第[一二三四五六七八九十百千零〇两\\d]+节",
+  "subsection_re": "^[一二三四五六七八九十百]+、",
+  "item_re": "^\\d{1,2}\\.(?!\\d)",
+  "inline_item_re": null,
+  "source_re": "(——+(?:习近平|马克思|恩格斯|毛泽东|邓小平|列宁))$",
+  "section_title_mode": "inline",
+  "heading_style": "format",
+  "title_cut_re": "(?:学习要点|本章小结|课后思考|思考讨论|文献阅读|图说|明辨|结语)|第[一二三四五六七八九十百千零〇两\\d]+[节章]",
+  "split_glued": false,
+  "blank_line_paragraphs": true,
+  "strip_footnotes": true,
+  "strip_inline_citations": false,
+  "initial_chapter_title": "正文"
+}

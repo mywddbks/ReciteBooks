@@ -11,6 +11,9 @@ data/*
 !data/line_fixes.json
 models/
 book_processed.txt
+bookdata/
+jieba.cache
+acl-recovery/
 
 # 临时脚本
 _diag.py
