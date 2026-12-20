@@ -1,0 +1,10 @@
+# 直接依赖，版本固定在本地 venv 中验证过的版本
+torch==2.14.1
+numpy==2.5.5
+scipy==1.18.1
+scikit-learn==1.10.0
+jieba==0.42.1
+fastapi==0.168.3
+uvicorn==0.58.0
+httpx==0.29.0
+pytest==9.2.0

@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>背书工具</title>
+<style>
+:root {
+  --bg: #f5f4ef; --card: #ffffff; --ink: #1f2328; --muted: #6b7280; --line: #e4e1d8;
+  --accent: #2f6f5e; --accent-ink: #ffffff; --soft: #edf3f0; --good: #1a7f4b; --bad: #c0392b;
+  --warn: #9a6700; --chip: #f0eee7;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171a; --card: #1c2024; --ink: #e8e8e8; --muted: #9aa3ad; --line: #2c3238;
+    --accent: #6fbf9f; --accent-ink: #10201a; --soft: #222b29; --good: #4cc38a; --bad: #ff7b72;
+    --warn: #d29922; --chip: #252a30;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif;
+  line-height: 1.7;
+}
+header {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  max-width: 960px; margin: 0 auto; padding: 20px 20px 8px;
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.logo {
+  width: 40px; height: 40px; border-radius: 10px; background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center; font-weight: 700; font-size: 20px;
+}
+h1 { font-size: 20px; margin: 0; }
+#book-name { margin: 0; color: var(--muted); font-size: 13px; }
+nav { display: flex; gap: 6px; }
+nav button {
+  border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  padding: 7px 16px; border-radius: 999px; cursor: pointer; font-size: 15px;
+}
+nav button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+#status-bar { max-width: 960px; margin: 0 auto; padding: 4px 20px 12px; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.chip { background: var(--chip); border-radius: 999px; padding: 2px 10px; color: var(--muted); }
+.chip b { color: var(--ink); font-weight: 600; }
+.bar { height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; margin-top: 8px; display: flex; }
+.bar i { display: block; height: 100%; }
+.bar .m { background: var(--good); } .bar .l { background: var(--accent); }
+main { max-width: 960px; margin: 0 auto; padding: 0 20px 60px; }
+.card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.04);
+}
+.card + .card { margin-top: 14px; }
+.meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.badge { background: var(--soft); color: var(--accent); border-radius: 6px; padding: 1px 8px; font-size: 12px; }
+.badge.due { background: #fff4d6; color: var(--warn); }
+.badge.new { background: var(--chip); color: var(--muted); }
+.path { color: var(--muted); font-size: 13px; margin: 8px 0 12px; }
+.ctx { color: var(--muted); font-size: 14px; margin: 6px 0; }
+.sentence { font-size: 21px; line-height: 2.3; margin: 14px 0; word-break: break-word; }
+.blank {
+  font: inherit; color: inherit; border: none; border-bottom: 2px solid var(--accent);
+  background: var(--soft); border-radius: 5px 5px 0 0; padding: 0 .35em; margin: 0 .15em;
+  text-align: center; min-width: 2.6em; outline: none;
+}
+input.blank:focus, select.blank:focus { box-shadow: 0 0 0 3px rgba(47,111,94,.2); }
+.blank.ok { border-color: var(--good); color: var(--good); }
+.blank.bad { border-color: var(--bad); color: var(--bad); }
+.blank:disabled { opacity: 1; }
+.actions, .rating { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+button.act {
+  border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 9px;
+  padding: 8px 16px; font-size: 15px; cursor: pointer;
+}
+button.act.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.act:hover { filter: brightness(.97); }
+button.act:disabled { opacity: .5; cursor: default; }
+kbd {
+  font-family: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 4px;
+  padding: 0 4px; margin-left: 4px; color: var(--muted); background: var(--bg);
+}
+.rating span { color: var(--muted); font-size: 14px; }
+.rating button[data-q="again"] { border-color: var(--bad); color: var(--bad); }
+.rating button[data-q="easy"] { border-color: var(--good); color: var(--good); }
+.feedback { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 15px; }
+.fb-row { margin: 4px 0; }
+.fb-row.bad b { color: var(--bad); }
+.fb-row.ok { color: var(--good); }
+.fb-row .hint { color: var(--warn); font-size: 13px; }
+.full { margin-top: 8px; padding: 10px 12px; background: var(--soft); border-radius: 8px; }
+#study-empty { text-align: center; color: var(--muted); }
+#study-empty h2 { color: var(--ink); margin: 0 0 6px; font-size: 20px; }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.filters select, .filters input, .field select, .field input {
+  font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--ink);
+}
+.filters input { flex: 1; min-width: 160px; }
+#f-total { color: var(--muted); font-size: 13px; }
+.item { padding: 14px 18px; }
+.item-head { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.rank { font-variant-numeric: tabular-nums; }
+.scorebar { display: inline-block; width: 70px; height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; vertical-align: middle; margin-right: 4px; }
+.scorebar i { display: block; height: 100%; background: var(--accent); }
+.item-text { font-size: 16px; margin: 8px 0; cursor: pointer; }
+.item-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.item-foot button { font-size: 13px; padding: 4px 12px; }
+.detail { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 14px; }
+.feat { display: grid; grid-template-columns: 92px 1fr 44px; gap: 8px; align-items: center; margin: 4px 0; }
+.feat .track { height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; }
+.feat .track i { display: block; height: 100%; background: var(--accent); }
+.feat .val { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.note { color: var(--muted); font-size: 13px; }
+.field { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center; margin: 10px 0; }
+.field small { display: block; color: var(--muted); grid-column: 2; margin-top: -6px; }
+table.info { border-collapse: collapse; width: 100%; font-size: 14px; }
+table.info td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.info td:first-child { color: var(--muted); width: 120px; }
+#banner {
+  max-width: 960px; margin: 0 auto 12px; padding: 10px 16px; border-radius: 10px;
+  background: #fdecea; color: var(--bad); font-size: 14px;
+}
+#banner[hidden] { display: none; }
+[hidden] { display: none !important; }
+.center { text-align: center; margin-top: 14px; }
+@media (max-width: 600px) {
+  .sentence { font-size: 19px; }
+  .field { grid-template-columns: 1fr; }
+  .field small { grid-column: 1; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">背</div>
+    <div><h1>背书工具</h1><p id="book-name">加载中…</p></div>
+  </div>
+  <nav>
+    <button data-tab="study" class="active">复习</button>
+    <button data-tab="browse">浏览</button>
+    <button data-tab="settings">设置</button>
+  </nav>
+</header>
+<div id="status-bar">
+  <div class="chips" id="chips"></div>
+  <div class="bar"><i class="m" id="bar-m"></i><i class="l" id="bar-l"></i></div>
+</div>
+<div id="banner" hidden></div>
+
+<main>
+  <section id="tab-study">
+    <div id="study-empty" class="card" hidden>
+      <h2 id="empty-title">本轮完成</h2>
+      <p id="empty-text"></p>
+      <div class="center"><button class="act primary" id="btn-again">再来一轮</button></div>
+    </div>
+    <div id="study-card" class="card" hidden>
+      <div class="meta">
+        <span class="badge" id="card-kind"></span>
+        <span class="badge" id="card-reason"></span>
+        <span id="card-score"></span>
+        <span id="card-progress"></span>
+      </div>
+      <div class="path" id="card-path"></div>
+      <p class="ctx" id="card-before"></p>
+      <div class="sentence" id="card-text"></div>
+      <p class="ctx" id="card-after"></p>
+      <div class="feedback" id="card-feedback" hidden></div>
+      <div class="actions" id="card-actions">
+        <button class="act primary" id="btn-check">检查<kbd>Enter</kbd></button>
+        <button class="act" id="btn-reveal">看答案</button>
+        <button class="act" id="btn-skip">跳过</button>
+      </div>
+      <div class="rating" id="rating" hidden>
+        <span>记得怎么样？</span>
+        <button class="act" data-q="again">忘了<kbd>1</kbd></button>
+        <button class="act" data-q="hard">模糊<kbd>2</kbd></button>
+        <button class="act" data-q="good">记得<kbd>3</kbd></button>
+        <button class="act" data-q="easy">熟练<kbd>4</kbd></button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-browse" hidden>
+    <div class="filters">
+      <select id="f-order">
+        <option value="study">学习顺序</option>
+        <option value="importance">按重要性</option>
+        <option value="book">书本顺序</option>
+      </select>
+      <select id="f-chapter"><option value="">全部章节</option></select>
+      <select id="f-status">
+        <option value="all">全部状态</option>
+        <option value="new">未学</option>
+        <option value="learning">学习中</option>
+        <option value="mastered">已掌握</option>
+        <option value="due">待复习</option>
+      </select>
+      <input id="f-q" type="search" placeholder="搜索句子…">
+      <span id="f-total"></span>
+    </div>
+    <div id="browse-list"></div>
+    <div class="center"><button class="act" id="browse-more" hidden>加载更多</button></div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <div class="card">
+      <h2 style="margin-top:0;font-size:18px">练习设置</h2>
+      <div class="field">
+        <label for="s-difficulty">难度</label>
+        <select id="s-difficulty">
+          <option value="easy">简单：空少，提示首字</option>
+          <option value="medium">中等：约三成关键词</option>
+          <option value="hard">困难：约一半关键词</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="s-mode">题型</label>
+        <select id="s-mode">
+          <option value="input">填空</option>
+          <option value="choice">选择</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="s-nblanks">每句空数</label>
+        <select id="s-nblanks">
+          <option value="0">按难度自动</option>
+          <option value="1">1 个</option><option value="2">2 个</option><option value="3">3 个</option>
+          <option value="4">4 个</option><option value="5">5 个</option><option value="6">6 个</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="s-limit">每轮题数</label>
+        <select id="s-limit">
+          <option value="5">5</option><option value="10">10</option><option value="20">20</option>
+          <option value="30">30</option><option value="50">50</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="s-order">新句子顺序</label>
+        <select id="s-order">
+          <option value="study">学习顺序（重要且不重复的优先）</option>
+          <option value="book">书本顺序（从前往后）</option>
+        </select>
+      </div>
+      <div class="actions">
+        <button class="act primary" id="btn-apply">应用并重新开始一轮</button>
+        <button class="act" id="btn-reload">重新载入数据</button>
+        <button class="act" id="btn-reset">清空复习进度</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0;font-size:18px">模型与重要性</h2>
+      <table class="info" id="info-table"></table>
+      <p class="note">重要性 = 中心度 + 关键词密度 + 新颖度 + 位置先验（各项先做百分位归一化再加权）。
+      学习顺序在此基础上用 MMR 贪心排序：优先选和已选句子最不相似的，避免反复练同一层意思。</p>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+var $ = function (sel) { return document.querySelector(sel); };
+var KIND = { body: "正文", summary: "本章小结", keypoint: "学习要点" };
+var STATUS = { new: "未学", learning: "学习中", mastered: "已掌握" };
+var FEATURE = {
+  centrality: "中心度：与全书其它句子的用词重合程度（TextRank）",
+  term_weight: "关键词密度：句中不常见实词的信息量",
+  novelty: "新颖度：语言模型看上文的意外程度",
+  position: "位置：段落首句 1.0，末句 0.6，中间 0.3"
+};
+var DEFAULT_SETTINGS = { difficulty: "medium", mode: "input", n_blanks: 0, limit: 20, order: "study" };
+var state = {
+  book: null,
+  settings: loadSettings(),
+  queue: [], qi: 0, item: null, result: null, busy: false,
+  browse: { items: [], offset: 0, total: 0, openId: null }
+};
+
+function loadSettings() {
+  try {
+    return Object.assign({}, DEFAULT_SETTINGS, JSON.parse(localStorage.getItem("memorize.settings") || "{}"));
+  } catch (e) { return Object.assign({}, DEFAULT_SETTINGS); }
+}
+function saveSettings() { localStorage.setItem("memorize.settings", JSON.stringify(state.settings)); }
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function showError(msg) {
+  var b = $("#banner");
+  if (!msg) { b.hidden = true; b.textContent = ""; return; }
+  b.hidden = false; b.textContent = msg;
+}
+async function api(path, options) {
+  var res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, options || {}));
+  var data = await res.json().catch(function () { return {}; });
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "请求失败（" + res.status + "）");
+  return data;
+}
+
+/* ---------- 顶部信息 ---------- */
+function renderStatus(p) {
+  if (!p) return;
+  var total = Math.max(1, state.book ? state.book.total : 1);
+  $("#chips").innerHTML =
+    '<span class="chip">未学 <b>' + p.new + "</b></span>" +
+    '<span class="chip">学习中 <b>' + p.learning + "</b></span>" +
+    '<span class="chip">已掌握 <b>' + p.mastered + "</b></span>" +
+    '<span class="chip">待复习 <b>' + p.due + "</b></span>";
+  $("#bar-m").style.width = (100 * p.mastered / total) + "%";
+  $("#bar-l").style.width = (100 * p.learning / total) + "%";
+}
+async function refreshBook() {
+  var book = await api("/api/book");
+  state.book = book;
+  $("#book-name").textContent = book.book + " · " + book.total + " 句可背诵";
+  renderStatus(book.progress);
+  var sel = $("#f-chapter");
+  var current = sel.value;
+  sel.innerHTML = '<option value="">全部章节</option>';
+  book.chapters.forEach(function (c) {
+    sel.append(new Option(c.title + "（" + c.n_sentences + "）", String(c.id)));
+  });
+  sel.value = current;
+  renderInfo(book);
+}
+function renderInfo(book) {
+  var m = book.model || {};
+  var rows = [];
+  rows.push(["句子总数", book.total + " 句"]);
+  if (m.loaded) {
+    rows.push(["语言模型", "已加载 · " + (m.params ? m.params.toLocaleString() + " 参数 · " : "") +
+      "验证集困惑度 " + (m.val_loss ? Math.exp(m.val_loss).toFixed(1) : "?") + " · 上下文 " + m.block_size + " 字"]);
+  } else {
+    rows.push(["语言模型", "未加载（填空题可用，没有干扰项排序和判题提示）"]);
+  }
+  (book.features || []).forEach(function (f) {
+    rows.push([{ centrality: "中心度", term_weight: "关键词密度", novelty: "新颖度", position: "位置先验" }[f] || f,
+      "权重 " + book.weights[f] + " · " + (FEATURE[f] || "")]);
+  });
+  $("#info-table").innerHTML = rows.map(function (r) {
+    return "<tr><td>" + esc(r[0]) + "</td><td>" + esc(r[1]) + "</td></tr>";
+  }).join("");
+}
+
+/* ---------- 复习 ---------- */
+async function startRound() {
+  showError("");
+  var q = new URLSearchParams({ limit: state.settings.limit, order: state.settings.order });
+  var data = await api("/api/queue?" + q.toString());
+  state.queue = data.items; state.qi = 0; state.item = null; state.result = null;
+  renderStatus(data.progress);
+  switchTab("study");
+  await showCurrent();
+}
+async function showCurrent() {
+  var card = $("#study-card"), empty = $("#study-empty");
+  state.item = null; state.result = null; state.busy = false;
+  $("#card-feedback").hidden = true; $("#rating").hidden = true; $("#card-actions").hidden = false;
+  if (state.qi >= state.queue.length) {
+    card.hidden = true; empty.hidden = false;
+    var p = await api("/api/progress");
+    renderStatus(p);
+    $("#empty-title").textContent = "本轮完成";
+    $("#empty-text").textContent = state.queue.length
+      ? "已练完本轮 " + state.queue.length + " 句。到期复习 " + p.due + " 句，已掌握 " + p.mastered + " 句。"
+      : "现在没有需要复习的句子，也没有新的句子可练。";
+    return;
+  }
+  empty.hidden = true; card.hidden = false;
+  $("#card-progress").textContent = (state.qi + 1) + " / " + state.queue.length;
+  $("#card-kind").textContent = "";
+  $("#card-reason").textContent = "";
+  $("#card-score").textContent = "";
+  $("#card-path").textContent = "";
+  $("#card-before").textContent = "";
+  $("#card-after").textContent = "";
+  $("#card-text").textContent = "出题中…";
+  var sid = state.queue[state.qi].sentence_id;
+  var s = state.settings;
+  var resp = await api("/api/cloze", {
+    method: "POST",
+    body: JSON.stringify({ sentence_ids: [sid], difficulty: s.difficulty, mode: s.mode, n_blanks: Number(s.n_blanks) })
+  });
+  if (!resp.items.length) {
+    // 这一句挖不出空：记一条“看过”，避免下一轮再卡在这里
+    await api("/api/review", { method: "POST", body: JSON.stringify({ sentence_id: sid, quality: "good" }) });
+    state.qi += 1;
+    return showCurrent();
+  }
+  state.item = resp.items[0];
+  renderItem(state.item);
+  var detail = await api("/api/sentences/" + sid);
+  state.item.score = detail.score;
+  renderMeta(detail, state.queue[state.qi].reason);
+}
+function renderMeta(detail, reason) {
+  $("#card-kind").textContent = KIND[detail.kind] || detail.kind;
+  var rb = $("#card-reason");
+  rb.textContent = reason === "due" ? "到期复习" : (reason === "new" ? "新句子" : (reason === "again" ? "本轮重练" : "自选"));
+  rb.className = "badge " + (reason === "due" ? "due" : "new");
+  $("#card-score").textContent = detail.score != null
+    ? "重要性 " + detail.score.toFixed(2) + " · 学习顺序 #" + (detail.study_rank + 1) : "";
+  $("#card-path").textContent = [detail.chapter_title, detail.section_title, detail.subsection]
+    .filter(Boolean).join(" › ");
+}
+function makeBlank(b, i) {
+  var el;
+  if (state.settings.mode === "choice") {
+    el = document.createElement("select");
+    el.append(new Option("选择…", ""));
+    (b.options || []).forEach(function (o) { el.append(new Option(o, o)); });
+  } else {
+    el = document.createElement("input");
+    el.type = "text";
+    el.maxLength = b.length + 6;
+    el.autocomplete = "off";
+    el.spellcheck = false;
+    el.style.width = (Math.max(2, b.length) * 1.1 + 1.2) + "em";
+    if (b.hint) el.placeholder = b.hint + "…";
+    el.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); check(); } });
+  }
+  el.className = "blank";
+  el.dataset.index = i;
+  return el;
+}
+function renderItem(item) {
+  $("#card-before").textContent = item.context_before || "";
+  $("#card-after").textContent = item.context_after || "";
+  var box = $("#card-text");
+  box.innerHTML = "";
+  var pos = 0;
+  item.blanks.forEach(function (b, i) {
+    if (b.start > pos) box.append(document.createTextNode(item.text.slice(pos, b.start)));
+    box.append(makeBlank(b, i));
+    pos = b.end;
+  });
+  if (pos < item.text.length) box.append(document.createTextNode(item.text.slice(pos)));
+  var first = box.querySelector(".blank");
+  if (first) first.focus();
+}
+function collectAnswers() {
+  return Array.prototype.map.call(document.querySelectorAll("#card-text .blank"), function (el) {
+    return el.value.trim();
+  });
+}
+async function check(revealOnly) {
+  if (!state.item || state.result || state.busy) return;
+  state.busy = true;
+  try {
+    var result = await api("/api/cloze/check", {
+      method: "POST",
+      body: JSON.stringify({ key: state.item.key, answers: collectAnswers() })
+    });
+    state.result = result;
+    renderResult(result, revealOnly);
+  } finally { state.busy = false; }
+}
+function renderResult(result, revealOnly) {
+  var els = document.querySelectorAll("#card-text .blank");
+  var fb = $("#card-feedback");
+  fb.innerHTML = "";
+  fb.hidden = false;
+  var wrong = 0;
+  result.results.forEach(function (r, i) {
+    var el = els[i];
+    if (el) {
+      el.disabled = true;
+      if (!revealOnly) el.classList.add(r.correct ? "ok" : "bad");
+    }
+    if (r.correct) return;
+    wrong += 1;
+    var row = document.createElement("div");
+    row.className = "fb-row bad";
+    var html = "第 " + (i + 1) + " 空：应为 <b>" + esc(r.expected) + "</b>";
+    if (r.similarity >= 0.5) html += "（很接近了）";
+    if (r.lm_plausible) html += ' <span class="hint">模型觉得你的填法在这个语境里也说得通，可以自己判断</span>';
+    row.innerHTML = html;
+    fb.append(row);
+  });
+  var head = document.createElement("div");
+  head.className = "fb-row " + (wrong ? "" : "ok");
+  head.textContent = revealOnly ? "参考答案" : (wrong ? "有 " + wrong + " 处需要订正" : "全部正确");
+  fb.insertBefore(head, fb.firstChild);
+  var full = document.createElement("div");
+  full.className = "full";
+  full.textContent = result.text;
+  fb.append(full);
+  $("#card-actions").hidden = true;
+  $("#rating").hidden = false;
+}
+async function rate(q) {
+  if (!state.item || state.busy) return;
+  state.busy = true;
+  var sid = state.item.sentence_id;
+  try {
+    var resp = await api("/api/review", {
+      method: "POST",
+      body: JSON.stringify({ sentence_id: sid, quality: q })
+    });
+    renderStatus(resp.progress);
+  } finally { state.busy = false; }
+  if (q === "again") {
+    // 忘了的句子在本轮末尾再出现一次，而不只是等到 10 分钟后
+    state.queue.push({ sentence_id: sid, reason: "again" });
+  }
+  state.qi += 1;
+  await showCurrent();
+}
+async function skip() {
+  if (!state.item) return;
+  state.qi += 1;
+  await showCurrent();
+}
+
+/* ---------- 浏览 ---------- */
+async function loadBrowse(reset) {
+  var b = state.browse;
+  if (reset) { b.items = []; b.offset = 0; b.openId = null; }
+  var params = new URLSearchParams({
+    order: $("#f-order").value, status: $("#f-status").value, limit: 20, offset: b.offset
+  });
+  if ($("#f-chapter").value !== "") params.set("chapter", $("#f-chapter").value);
+  if ($("#f-q").value.trim()) params.set("q", $("#f-q").value.trim());
+  var data = await api("/api/sentences?" + params.toString());
+  b.total = data.total; b.items = b.items.concat(data.items); b.offset += data.items.length;
+  $("#f-total").textContent = "共 " + b.total + " 句";
+  renderBrowse();
+}
+function renderBrowse() {
+  var list = $("#browse-list");
+  list.innerHTML = "";
+  state.browse.items.forEach(function (it) {
+    var card = document.createElement("article");
+    card.className = "card item";
+    var score = it.score != null ? it.score : 0;
+    var due = it.status !== "new" && it.due_in_days != null && it.due_in_days <= 0;
+    card.innerHTML =
+      '<div class="item-head">' +
+        '<span class="rank">#' + (it.study_rank != null ? it.study_rank + 1 : "-") + "</span>" +
+        '<span class="badge">' + esc(KIND[it.kind] || it.kind) + "</span>" +
+        '<span><span class="scorebar"><i style="width:' + Math.round(score * 100) + '%"></i></span>重要性 ' + score.toFixed(2) + "</span>" +
+        '<span class="badge ' + (due ? "due" : (it.status === "new" ? "new" : "")) + '">' +
+          (due ? "待复习" : STATUS[it.status]) + "</span>" +
+      "</div>" +
+      '<p class="item-text">' + esc(it.text) + "</p>" +
+      '<div class="item-foot"><span>' + esc([it.chapter_title, it.section_title].filter(Boolean).join(" › ")) +
+        '</span><button class="act" data-practice="' + it.id + '">练习这句</button></div>' +
+      '<div class="detail" hidden></div>';
+    card.querySelector(".item-text").addEventListener("click", function () { toggleDetail(card, it.id); });
+    card.querySelector("[data-practice]").addEventListener("click", function () { practiceOne(it.id); });
+    list.append(card);
+  });
+  $("#browse-more").hidden = state.browse.offset >= state.browse.total;
+}
+async function toggleDetail(card, id) {
+  var box = card.querySelector(".detail");
+  if (!box.hidden) { box.hidden = true; return; }
+  var d = await api("/api/sentences/" + id);
+  var rows = Object.keys(FEATURE).map(function (k) {
+    var v = d.features[k];
+    if (v == null) return "";
+    return '<div class="feat"><span>' + esc(FEATURE[k].split("：")[0]) + '</span><span class="track"><i style="width:' +
+      Math.round(v * 100) + '%"></i></span><span class="val">' + v.toFixed(2) + "</span></div>";
+  }).join("");
+  var extra = "";
+  if (d.similar) extra += "<p class=\"note\">和第 " + (d.similar.id + 1) + " 句很相近（相似度 " + d.similar.similarity.toFixed(2) + "）：" + esc(d.similar.text) + "</p>";
+  if (d.prev) extra += '<p class="ctx">上一句：' + esc(d.prev) + "</p>";
+  if (d.next) extra += '<p class="ctx">下一句：' + esc(d.next) + "</p>";
+  box.innerHTML = rows + '<p class="note">原书第 ' + d.line + " 行 · 段落位置 " +
+    ({ first: "首句", last: "末句", middle: "中间" }[d.position] || d.position) + "</p>" + extra;
+  box.hidden = false;
+}
+async function practiceOne(id) {
+  state.queue = [{ sentence_id: id, reason: "single" }];
+  state.qi = 0;
+  switchTab("study");
+  await showCurrent();
+}
+
+/* ---------- 导航与设置 ---------- */
+function switchTab(name) {
+  ["study", "browse", "settings"].forEach(function (t) { $("#tab-" + t).hidden = t !== name; });
+  document.querySelectorAll("nav button").forEach(function (b) {
+    b.classList.toggle("active", b.dataset.tab === name);
+  });
+  if (name === "browse" && !state.browse.items.length) loadBrowse(true);
+}
+function syncSettingsForm() {
+  $("#s-difficulty").value = state.settings.difficulty;
+  $("#s-mode").value = state.settings.mode;
+  $("#s-nblanks").value = String(state.settings.n_blanks);
+  $("#s-limit").value = String(state.settings.limit);
+  $("#s-order").value = state.settings.order;
+}
+function readSettingsForm() {
+  state.settings = {
+    difficulty: $("#s-difficulty").value,
+    mode: $("#s-mode").value,
+    n_blanks: Number($("#s-nblanks").value),
+    limit: Number($("#s-limit").value),
+    order: $("#s-order").value
+  };
+  saveSettings();
+}
+function debounce(fn, ms) {
+  var t = null;
+  return function () { clearTimeout(t); t = setTimeout(fn, ms); };
+}
+
+document.querySelectorAll("nav button").forEach(function (b) {
+  b.addEventListener("click", function () { switchTab(b.dataset.tab); });
+});
+$("#btn-check").addEventListener("click", function () { check(false); });
+$("#btn-reveal").addEventListener("click", function () { check(true); });
+$("#btn-skip").addEventListener("click", skip);
+$("#btn-again").addEventListener("click", startRound);
+document.querySelectorAll("#rating button").forEach(function (b) {
+  b.addEventListener("click", function () { rate(b.dataset.q); });
+});
+["f-order", "f-chapter", "f-status"].forEach(function (id) {
+  $("#" + id).addEventListener("change", function () { loadBrowse(true); });
+});
+$("#f-q").addEventListener("input", debounce(function () { loadBrowse(true); }, 300));
+$("#browse-more").addEventListener("click", function () { loadBrowse(false); });
+["s-difficulty", "s-mode", "s-nblanks", "s-limit", "s-order"].forEach(function (id) {
+  $("#" + id).addEventListener("change", readSettingsForm);
+});
+$("#btn-apply").addEventListener("click", async function () { readSettingsForm(); await startRound(); });
+$("#btn-reload").addEventListener("click", async function () {
+  try {
+    var h = await api("/api/reload", { method: "POST" });
+    if (h.status !== "ok") throw new Error(h.error || "数据未就绪");
+    await refreshBook();
+    state.browse.items = []; state.browse.offset = 0;
+    showError("");
+  } catch (e) { showError(e.message); }
+});
+$("#btn-reset").addEventListener("click", async function () {
+  if (!confirm("确定清空全部复习进度吗？")) return;
+  renderStatus(await api("/api/progress/reset", { method: "POST" }));
+  state.browse.items = []; state.browse.offset = 0;
+});
+document.addEventListener("keydown", function (e) {
+  if ($("#tab-study").hidden || $("#rating").hidden || !state.item) return;
+  var map = { "1": "again", "2": "hard", "3": "good", "4": "easy" };
+  if (map[e.key]) { e.preventDefault(); rate(map[e.key]); }
+});
+
+(async function init() {
+  syncSettingsForm();
+  try {
+    await refreshBook();
+    await startRound();
+  } catch (e) {
+    showError(e.message);
+    $("#study-empty").hidden = false;
+    $("#empty-title").textContent = "还不能开始";
+    $("#empty-text").textContent = e.message;
+  }
+})();
+</script>
+</body>
+</html>

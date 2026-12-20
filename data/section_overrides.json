@@ -1,0 +1,285 @@
+{
+ "book": "book_processed.txt",
+ "sections": [
+  {
+   "line": 48,
+   "prefix": "第一节方向决定道",
+   "title_len": 13
+  },
+  {
+   "line": 64,
+   "prefix": "第二节中国特色社",
+   "title_len": 13
+  },
+  {
+   "line": 83,
+   "prefix": "第三节新时代坚持",
+   "title_len": 21
+  },
+  {
+   "line": 107,
+   "prefix": "第一节中华民族近",
+   "title_len": 14
+  },
+  {
+   "line": 127,
+   "prefix": "第二节中国式现代",
+   "title_len": 23
+  },
+  {
+   "line": 153,
+   "prefix": "第三节推进中国式",
+   "title_len": 12
+  },
+  {
+   "line": 181,
+   "prefix": "第一节中国共产党",
+   "title_len": 22
+  },
+  {
+   "line": 198,
+   "prefix": "第二节坚持党对一",
+   "title_len": 11
+  },
+  {
+   "line": 214,
+   "prefix": "第三节健全和完善",
+   "title_len": 13
+  },
+  {
+   "line": 240,
+   "prefix": "第一节江山就是人",
+   "title_len": 13
+  },
+  {
+   "line": 256,
+   "prefix": "第二节坚持人民至",
+   "title_len": 6
+  },
+  {
+   "line": 270,
+   "prefix": "第三节全面落实以",
+   "title_len": 15
+  },
+  {
+   "line": 292,
+   "prefix": "第一节改革开放是",
+   "title_len": 18
+  },
+  {
+   "line": 311,
+   "prefix": "第二节统筹推进各",
+   "title_len": 14
+  },
+  {
+   "line": 343,
+   "prefix": "第三节将改革开放",
+   "title_len": 9
+  },
+  {
+   "line": 372,
+   "prefix": "第一节完整、准确",
+   "title_len": 15
+  },
+  {
+   "line": 396,
+   "prefix": "第二节坚持和完善",
+   "title_len": 15
+  },
+  {
+   "line": 416,
+   "prefix": "第三节加快构建新",
+   "title_len": 9
+  },
+  {
+   "line": 437,
+   "prefix": "第四节建设现代化",
+   "title_len": 9
+  },
+  {
+   "line": 465,
+   "prefix": "第一节全面建设社",
+   "title_len": 23
+  },
+  {
+   "line": 481,
+   "prefix": "第二节加快建设教",
+   "title_len": 8
+  },
+  {
+   "line": 500,
+   "prefix": "第三节加快建设科",
+   "title_len": 8
+  },
+  {
+   "line": 517,
+   "prefix": "第四节加快建设人",
+   "title_len": 8
+  },
+  {
+   "line": 542,
+   "prefix": "第一节坚定中国特",
+   "title_len": 16
+  },
+  {
+   "line": 561,
+   "prefix": "第二节全过程人民",
+   "title_len": 21
+  },
+  {
+   "line": 580,
+   "prefix": "第三节健全人民当",
+   "title_len": 13
+  },
+  {
+   "line": 596,
+   "prefix": "第四节巩固和发展",
+   "title_len": 14
+  },
+  {
+   "line": 621,
+   "prefix": "第一节坚持中国特",
+   "title_len": 14
+  },
+  {
+   "line": 640,
+   "prefix": "第二节建设中国特",
+   "title_len": 14
+  },
+  {
+   "line": 656,
+   "prefix": "第三节加快建设法",
+   "title_len": 8
+  },
+  {
+   "line": 680,
+   "prefix": "第一节文化是民族",
+   "title_len": 15
+  },
+  {
+   "line": 697,
+   "prefix": "第二节建设具有强",
+   "title_len": 22
+  },
+  {
+   "line": 715,
+   "prefix": "第三节以社会主义",
+   "title_len": 16
+  },
+  {
+   "line": 731,
+   "prefix": "第四节铸就社会主",
+   "title_len": 11
+  },
+  {
+   "line": 760,
+   "prefix": "第一节让人民生活",
+   "title_len": 14
+  },
+  {
+   "line": 783,
+   "prefix": "第二节不断提高人",
+   "title_len": 10
+  },
+  {
+   "line": 797,
+   "prefix": "第三节在共建共治",
+   "title_len": 17
+  },
+  {
+   "line": 826,
+   "prefix": "第一节坚持人与自",
+   "title_len": 10
+  },
+  {
+   "line": 851,
+   "prefix": "第二节建设美丽中",
+   "title_len": 6
+  },
+  {
+   "line": 872,
+   "prefix": "第三节共谋全球生",
+   "title_len": 12
+  },
+  {
+   "line": 902,
+   "prefix": "第一节坚持总体国",
+   "title_len": 9
+  },
+  {
+   "line": 921,
+   "prefix": "第二节构建统筹各",
+   "title_len": 15
+  },
+  {
+   "line": 941,
+   "prefix": "第三节开创新时代",
+   "title_len": 14
+  },
+  {
+   "line": 968,
+   "prefix": "第一节强国必须强",
+   "title_len": 13
+  },
+  {
+   "line": 980,
+   "prefix": "第二节实现党在新",
+   "title_len": 12
+  },
+  {
+   "line": 997,
+   "prefix": "第三节加快推进国",
+   "title_len": 12
+  },
+  {
+   "line": 1030,
+   "prefix": "第一节全面准确理",
+   "title_len": 17
+  },
+  {
+   "line": 1049,
+   "prefix": "第二节保持香港、",
+   "title_len": 13
+  },
+  {
+   "line": 1068,
+   "prefix": "第三节推进祖国完",
+   "title_len": 8
+  },
+  {
+   "line": 1092,
+   "prefix": "第一节新时代中国",
+   "title_len": 16
+  },
+  {
+   "line": 1111,
+   "prefix": "第二节全面推进中",
+   "title_len": 12
+  },
+  {
+   "line": 1131,
+   "prefix": "第三节推动构建人",
+   "title_len": 11
+  },
+  {
+   "line": 1167,
+   "prefix": "第一节全面从严治",
+   "title_len": 19
+  },
+  {
+   "line": 1183,
+   "prefix": "第二节以政治建设",
+   "title_len": 16
+  },
+  {
+   "line": 1209,
+   "prefix": "第三节坚定不移推",
+   "title_len": 11
+  },
+  {
+   "line": 1223,
+   "prefix": "第四节建设长期执",
+   "title_len": 14
+  }
+ ]
+}

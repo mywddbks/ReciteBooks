@@ -1,0 +1,19 @@
+# 环境与缓存
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 生成的数据与模型；section_overrides.json 是复现分句所需的输入，要提交
+data/*
+!data/section_overrides.json
+!data/line_fixes.json
+models/
+book_processed.txt
+
+# 临时脚本
+_diag.py
+_diag2.py
+_skel.py
+scripts/_*
+*.log
