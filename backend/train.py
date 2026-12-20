@@ -3,8 +3,9 @@
 语料格式：<bos> 句子 <eos> <bos> 句子 <eos> ...
 只使用“可背诵”的句子（正文、本章小结、学习要点），标题、课后思考题、引语出处等不进语料。
 
-验证集按“章”划分：随机抽几整章作为验证集，避免同一章的内容同时出现在训练集和验证集里。
-以验证集损失为准做早停，保存验证损失最低的权重。
+验证集优先按“章”划分：随机抽几整章作为验证集，避免同一章的内容同时出现在训练集和验证集里。
+如果书里没有至少两个可用的章，或按章切出的训练/验证 token 不足以组成一个块，就退化为按句子
+确定性地抽取验证集。以验证集损失为准做早停，保存验证损失最低的权重。
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import numpy as np
 import torch
 
 from . import config
+from .device import device_label, resolve_device
 from .model import GPTConfig, TinyGPT
 from .tokenizer import Tokenizer
 
@@ -45,6 +47,7 @@ class TrainConfig:
     patience: int = 6
     max_minutes: float = 30.0
     threads: int = 0  # 0 表示使用 PyTorch 默认线程数
+    device: str = "auto"  # auto / cpu / cuda / cuda:0 / mps
 
 
 def pick_val_chapters(chapters: Sequence[int], fraction: float, seed: int) -> set[int]:
@@ -58,8 +61,25 @@ def pick_val_chapters(chapters: Sequence[int], fraction: float, seed: int) -> se
     return set(ids[:n_val])
 
 
+def pick_val_sentences(
+    sentences: Sequence[dict], fraction: float, seed: int
+) -> set[int]:
+    """没有可用章划分时，退化为按句子确定性地抽验证集。"""
+    ids = sorted(s["id"] for s in sentences if s.get("trainable", False))
+    if not ids or fraction <= 0:
+        return set()
+    rng = random.Random(seed)
+    rng.shuffle(ids)
+    n_val = max(1, round(len(ids) * fraction))
+    n_val = min(n_val, len(ids) - 1) if len(ids) > 1 else 0
+    return set(ids[:n_val])
+
+
 def build_streams(
-    sentences: Sequence[dict], tokenizer: Tokenizer, val_chapters: set[int]
+    sentences: Sequence[dict],
+    tokenizer: Tokenizer,
+    val_chapters: set[int],
+    val_sentence_ids: set[int] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """把句子列表转成训练/验证两条 token 流。"""
     train: list[int] = []
@@ -71,7 +91,11 @@ def build_streams(
         if not ids:
             continue
         chunk = [tokenizer.bos_id] + ids + [tokenizer.eos_id]
-        (val if s.get("chapter", -1) in val_chapters else train).extend(chunk)
+        if val_sentence_ids is not None:
+            is_val = s["id"] in val_sentence_ids
+        else:
+            is_val = s.get("chapter", -1) in val_chapters
+        (val if is_val else train).extend(chunk)
     return np.asarray(train, dtype=np.int64), np.asarray(val, dtype=np.int64)
 
 
@@ -124,10 +148,12 @@ def evaluate(model: TinyGPT, x: torch.Tensor, y: torch.Tensor, batch_size: int) 
 def save_checkpoint(path: Path, model: TinyGPT, train_cfg: TrainConfig, meta: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
+    # 权重统一存成 CPU tensor：这样 CPU 训练的权重也能在 GPU 上加载，GPU 训练的权重也能在 CPU 上加载。
+    state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
     torch.save(
         {
             "config": model.cfg.to_dict(),
-            "model_state": model.state_dict(),
+            "model_state": state,
             "train_config": asdict(train_cfg),
             "meta": meta,
         },
@@ -149,13 +175,37 @@ def train_model(
         torch.set_num_threads(cfg.threads)
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(cfg.seed)
+    device = resolve_device(cfg.device)
 
-    val_chapters = pick_val_chapters(
-        [s.get("chapter", -1) for s in sentences], cfg.val_fraction, cfg.seed
-    )
-    train_stream, val_stream = build_streams(sentences, tokenizer, val_chapters)
+    chapters = sorted({
+        s.get("chapter", -1) for s in sentences
+        if s.get("trainable", False) and s.get("chapter", -1) >= 0
+    })
+    val_chapters: set[int] = set()
+    val_sentence_ids: set[int] | None = None
+    val_split = "chapter"
+    if len(chapters) >= 2:
+        val_chapters = pick_val_chapters(
+            [s.get("chapter", -1) for s in sentences], cfg.val_fraction, cfg.seed
+        )
+        train_stream, val_stream = build_streams(sentences, tokenizer, val_chapters)
+        if len(train_stream) < cfg.block_size + 1 or len(val_stream) < cfg.block_size + 1:
+            # 章节数很少或某章太短时，按章划分可能切不出可训练/验证的块。
+            val_split = "sentence_fallback"
+    else:
+        val_split = "sentence"
+    if val_split != "chapter":
+        val_chapters = set()
+        val_sentence_ids = pick_val_sentences(sentences, cfg.val_fraction, cfg.seed)
+        train_stream, val_stream = build_streams(
+            sentences, tokenizer, val_chapters, val_sentence_ids
+        )
     x_train, y_train = make_blocks(train_stream, cfg.block_size)
     x_val, y_val = make_blocks(val_stream, cfg.block_size)
+    x_train, y_train = x_train.to(device), y_train.to(device)
+    x_val, y_val = x_val.to(device), y_val.to(device)
 
     gpt_cfg = GPTConfig(
         vocab_size=tokenizer.vocab_size,
@@ -165,7 +215,7 @@ def train_model(
         n_embd=cfg.n_embd,
         dropout=cfg.dropout,
     )
-    model = TinyGPT(gpt_cfg)
+    model = TinyGPT(gpt_cfg).to(device)
     optimizer = make_optimizer(model, cfg.weight_decay)
 
     steps_per_epoch = max(1, len(x_train) // cfg.batch_size)
@@ -173,7 +223,8 @@ def train_model(
     log(
         f"model params={model.num_parameters():,} vocab={tokenizer.vocab_size} "
         f"train_tokens={len(train_stream):,} val_tokens={len(val_stream):,} "
-        f"val_chapters={sorted(val_chapters)} steps/epoch={steps_per_epoch}"
+        f"val_split={val_split} val_chapters={sorted(val_chapters)} steps/epoch={steps_per_epoch} "
+        f"device={device_label(device)}"
     )
 
     records: list[dict] = []
@@ -190,7 +241,7 @@ def train_model(
 
     for epoch in range(1, cfg.epochs + 1):
         model.train()
-        perm = torch.randperm(len(x_train))
+        perm = torch.randperm(len(x_train), device=device)
         running = 0.0
         t0 = time.time()
         for step in range(steps_per_epoch):
@@ -221,9 +272,12 @@ def train_model(
                     "val_loss": val_loss,
                     "train_loss": train_loss,
                     "val_chapters": sorted(val_chapters),
+                    "val_split": val_split,
+                    "val_sentences": len(val_sentence_ids) if val_sentence_ids is not None else None,
                     "val_tokens": int(len(val_stream)),
                     "train_tokens": int(len(train_stream)),
                     "params": model.num_parameters(),
+                    "device": str(device),
                     "seconds": round(elapsed, 1),
                 },
             )
@@ -266,7 +320,10 @@ def train_model(
         "stopped_reason": stopped_reason,
         "minutes": round((time.time() - started) / 60, 2),
         "val_chapters": sorted(val_chapters),
+        "val_split": val_split,
+        "val_sentences": len(val_sentence_ids) if val_sentence_ids is not None else None,
         "params": model.num_parameters(),
+        "device": str(device),
         "checkpoint": str(checkpoint_path),
     }
     log("training finished: " + json.dumps(summary, ensure_ascii=False))
@@ -288,6 +345,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--val-fraction", type=float, default=TrainConfig.val_fraction)
     parser.add_argument("--max-minutes", type=float, default=TrainConfig.max_minutes)
     parser.add_argument("--threads", type=int, default=TrainConfig.threads)
+    parser.add_argument(
+        "--device",
+        default=TrainConfig.device,
+        help="训练设备：auto（有 GPU 就用 GPU）、cpu、cuda、cuda:0 或 mps",
+    )
     args = parser.parse_args(argv)
 
     sentences = json.loads(config.SENTENCES_PATH.read_text(encoding="utf-8"))["sentences"]
@@ -306,6 +368,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         val_fraction=args.val_fraction,
         max_minutes=args.max_minutes,
         threads=args.threads,
+        device=args.device,
     )
     train_model(sentences, tokenizer, cfg)
 

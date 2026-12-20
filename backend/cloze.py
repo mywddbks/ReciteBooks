@@ -28,7 +28,16 @@ import numpy as np
 
 from .lm import LMScorer
 from .store import build_contexts, build_neighbors
-from .words import coarse_class, init_segmenter, is_content_word, is_punct, word_spans
+from .tokenizer import tokenize_with_spans
+from .words import (
+    FUNCTION_FLAGS,
+    STOPWORDS,
+    coarse_class,
+    init_segmenter,
+    is_content_word,
+    is_punct,
+    word_spans,
+)
 
 # ratio: 挖空比例（相对候选实词数）；min/max: 空数上下限；hint: 是否提示首字
 DIFFICULTY = {
@@ -56,6 +65,16 @@ def similarity(a: str, b: str) -> float:
     if not na and not nb:
         return 1.0
     return difflib.SequenceMatcher(None, na, nb).ratio()
+
+
+def is_informative_word(word: str, flag: str) -> bool:
+    """背题模式标色用：单字实词也算，停用词、虚词和标点不算。"""
+    return bool(
+        word.strip()
+        and not is_punct(word)
+        and word not in STOPWORDS
+        and flag not in FUNCTION_FLAGS
+    )
 
 
 def public_item(item: dict) -> dict:
@@ -88,6 +107,7 @@ class ClozeEngine:
         self.cache_size = cache_size
         self._items: OrderedDict[str, dict] = OrderedDict()
         self._nll: dict[int, tuple[list[float], list[tuple[int, int, int]]]] = {}
+        self._token_info: dict[int, list[dict]] = {}
         self._classes: dict[str, str] = {}
         self._pool: dict[str, list[str]] | None = None
         self._lock = threading.RLock()
@@ -116,6 +136,19 @@ class ClozeEngine:
         parts = key.split("|")
         if len(parts) != 4:
             raise KeyError("题目 key 格式不对")
+        if parts[0] == "quiz":
+            try:
+                sentence_id = int(parts[1])
+                spans = [
+                    tuple(int(v) for v in pair.split("-"))
+                    for pair in parts[3].split("_")
+                    if pair
+                ]
+                if any(len(pair) != 2 for pair in spans):
+                    raise ValueError
+            except ValueError as exc:
+                raise KeyError("题目 key 格式不对") from exc
+            return self._generate_custom(sentence_id, spans, parts[2])
         return self.generate(int(parts[0]), parts[1], parts[2], int(parts[3]))
 
     def generate(
@@ -185,6 +218,89 @@ class ClozeEngine:
             self._nll[sentence_id] = (nll, encoded)
         return self._nll[sentence_id]
 
+    def _score_words(self, sentence_id: int, text: str, spans: list) -> list[tuple[float, object]]:
+        """给实词算关键度（与标准挖空相同的公式）。"""
+        nll, encoded = self._sentence_nll(sentence_id, text)
+        mean_nll = float(np.mean(nll)) if nll else 0.0
+        scored: list[tuple[float, object]] = []
+        for w in spans:
+            idf_n = (self.idf.get(w.word, self.idf_hi) - self.idf_lo) / max(
+                1e-9, self.idf_hi - self.idf_lo
+            )
+            surprisal = 0.5
+            if nll is not None and encoded is not None:
+                idx = [
+                    i for i, (_, ts, te) in enumerate(encoded) if ts >= w.start and te <= w.end
+                ]
+                if idx:
+                    word_nll = float(np.mean([nll[i] for i in idx]))
+                    surprisal = min(word_nll / max(1e-6, mean_nll) / 2.0, 1.0)
+            length_factor = 1.0 + 0.12 * (min(len(w.word), 6) - 2)
+            freq_factor = min(1.0, np.log1p(self.tf.get(w.word, 1)) / np.log1p(10))
+            keyness = (
+                (0.35 + 0.65 * idf_n) * (0.4 + 0.6 * surprisal) * length_factor * freq_factor
+            )
+            scored.append((float(keyness), w))
+        return scored
+
+    def token_importance(self, sentence_id: int) -> list[dict]:
+        """背题模式用：把句子按模型 token 切开，返回每个 token 的句内相对重要度。"""
+        with self._lock:
+            if sentence_id in self._token_info:
+                return self._token_info[sentence_id]
+            sentence = self.by_id.get(sentence_id)
+            if sentence is None:
+                raise KeyError(f"没有这个句子: {sentence_id}")
+            if not sentence.get("trainable"):
+                raise ValueError("这一条不是可背诵的句子（标题、思考题、出处或残片）")
+            text = sentence["text"]
+            if self.scorer is not None:
+                encoded = self.scorer.tokenizer.encode_with_spans(text)
+            else:
+                encoded = tokenize_with_spans(text)
+            words = [
+                w
+                for w in word_spans(text)
+                if is_informative_word(w.word, w.flag)
+            ]
+            scored = self._score_words(sentence_id, text, words)
+            max_score = max((score for score, _ in scored), default=0.0)
+            tokens: list[dict] = []
+            for index, (_, start, end) in enumerate(encoded):
+                values = [
+                    score
+                    for score, word in scored
+                    if word.start < end and word.end > start
+                ]
+                keyness = max(values, default=0.0)
+                importance = min(1.0, keyness / max_score) if max_score > 0 else 0.0
+                level = (
+                    0
+                    if importance <= 0
+                    else 4
+                    if importance >= 0.85
+                    else 3
+                    if importance >= 0.65
+                    else 2
+                    if importance >= 0.4
+                    else 1
+                )
+                token = text[start:end]
+                tokens.append(
+                    {
+                        "index": index,
+                        "text": token,
+                        "start": start,
+                        "end": end,
+                        "importance": round(importance, 3),
+                        "keyness": round(keyness, 3),
+                        "level": level,
+                        "can_blank": bool(normalize_answer(token)),
+                    }
+                )
+            self._token_info[sentence_id] = tokens
+            return tokens
+
     def _select_blanks(
         self, sentence_id: int, text: str, spans: list, difficulty: str, n_blanks: int
     ) -> list[dict]:
@@ -198,27 +314,7 @@ class ClozeEngine:
             n = max(cfg["min"], min(cfg["max"], n))
             n = min(n, len(spans))
 
-        nll, encoded = self._sentence_nll(sentence_id, text)
-        mean_nll = float(np.mean(nll)) if nll else 0.0
-        scored: list[tuple[float, object]] = []
-        for w in spans:
-            idf_n = (self.idf.get(w.word, self.idf_hi) - self.idf_lo) / max(
-                1e-9, self.idf_hi - self.idf_lo
-            )
-            surprisal = 0.5
-            if nll is not None:
-                idx = [
-                    i for i, (_, ts, te) in enumerate(encoded) if ts >= w.start and te <= w.end
-                ]
-                if idx:
-                    word_nll = float(np.mean([nll[i] for i in idx]))
-                    surprisal = min(word_nll / max(1e-6, mean_nll) / 2.0, 1.0)
-            length_factor = 1.0 + 0.12 * (min(len(w.word), 6) - 2)
-            freq_factor = min(1.0, np.log1p(self.tf.get(w.word, 1)) / np.log1p(10))
-            keyness = (
-                (0.35 + 0.65 * idf_n) * (0.4 + 0.6 * surprisal) * length_factor * freq_factor
-            )
-            scored.append((float(keyness), w))
+        scored = self._score_words(sentence_id, text, spans)
 
         scored.sort(key=lambda pair: -pair[0])
         chosen = sorted(scored[:n], key=lambda pair: pair[1].start)
@@ -241,6 +337,127 @@ class ClozeEngine:
             blank["index"] = i
             blank["length"] = blank["end"] - blank["start"]
         return merged
+
+    # ---------- 背题模式：任意 token 挖空（不读写复习进度） ----------
+
+    def _normalize_custom_spans(
+        self, text: str, spans: Sequence[dict | tuple[int, int]]
+    ) -> list[tuple[int, int]]:
+        boundaries = tokenize_with_spans(text)
+        starts = {start for _, start, _ in boundaries}
+        ends = {end for _, _, end in boundaries}
+        cleaned: list[tuple[int, int]] = []
+        if not spans:
+            raise ValueError("至少选择一个要挖空的词")
+        for item in spans:
+            try:
+                if isinstance(item, dict):
+                    start, end = int(item["start"]), int(item["end"])
+                else:
+                    start, end = int(item[0]), int(item[1])
+            except (KeyError, TypeError, ValueError, IndexError) as exc:
+                raise ValueError("挖空范围的格式不对") from exc
+            if not (0 <= start < end <= len(text)):
+                raise ValueError("挖空范围超出了句子长度")
+            if start not in starts or end not in ends:
+                raise ValueError("挖空范围必须与 token 边界对齐")
+            if not normalize_answer(text[start:end]):
+                raise ValueError("不能挖空纯标点或空白")
+            cleaned.append((start, end))
+        cleaned.sort()
+        merged: list[tuple[int, int]] = []
+        for start, end in cleaned:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        return merged
+
+    @staticmethod
+    def _encode_custom_spans(spans: Sequence[tuple[int, int]]) -> str:
+        return "_".join(f"{start}-{end}" for start, end in spans)
+
+    def generate_custom(
+        self,
+        sentence_id: int,
+        spans: Sequence[dict | tuple[int, int]],
+        mode: str = "input",
+    ) -> dict:
+        """按用户选定的范围出题。题目 key 由句子和范围确定，可放回缓存里判题。"""
+        with self._lock:
+            return self._generate_custom(sentence_id, spans, mode)
+
+    def _generate_custom(
+        self,
+        sentence_id: int,
+        spans: Sequence[dict | tuple[int, int]],
+        mode: str = "input",
+    ) -> dict:
+        if mode not in ("input", "choice"):
+            raise ValueError(f"未知模式: {mode}")
+        sentence = self.by_id.get(sentence_id)
+        if sentence is None:
+            raise KeyError(f"没有这个句子: {sentence_id}")
+        if not sentence.get("trainable"):
+            raise ValueError("这一条不是可背诵的句子（标题、思考题、出处或残片）")
+        text = sentence["text"]
+        normalized = self._normalize_custom_spans(text, spans)
+        key = (
+            f"quiz|{sentence_id}|{mode}|"
+            + self._encode_custom_spans(normalized)
+        )
+        if key in self._items:
+            self._items.move_to_end(key)
+            return self._items[key]
+
+        words = [
+            w for w in word_spans(text) if is_informative_word(w.word, w.flag)
+        ]
+        scored = self._score_words(sentence_id, text, words)
+        blanks: list[dict] = []
+        for index, (start, end) in enumerate(normalized):
+            values = [
+                score
+                for score, word in scored
+                if word.start < end and word.end > start
+            ]
+            blanks.append(
+                {
+                    "index": index,
+                    "start": start,
+                    "end": end,
+                    "answer": text[start:end],
+                    "keyness": round(max(values, default=0.0), 4),
+                    "length": end - start,
+                    "hint": "",
+                    "options": None,
+                }
+            )
+        if mode == "choice":
+            for blank in blanks:
+                blank["options"] = self._options(sentence_id, text, blank)
+        before = self.prev_id.get(sentence_id)
+        after = self.next_id.get(sentence_id)
+        item = {
+            "key": key,
+            "sentence_id": sentence_id,
+            "text": text,
+            "kind": sentence["kind"],
+            "chapter": sentence["chapter"],
+            "chapter_title": sentence["chapter_title"],
+            "section_title": sentence["section_title"],
+            "subsection": sentence.get("subsection", ""),
+            "difficulty": "custom",
+            "mode": mode,
+            "custom": True,
+            "blanks": blanks,
+            "context_before": self.by_id[before]["text"] if before is not None else "",
+            "context_after": self.by_id[after]["text"] if after is not None else "",
+        }
+        self._items[key] = item
+        while len(self._items) > self.cache_size:
+            self._items.popitem(last=False)
+        return item
 
     # ---------- 干扰项 ----------
 

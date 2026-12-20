@@ -289,14 +289,21 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="计算句子重要性并写出 importance.json / idf.json")
     parser.add_argument("--no-lm", action="store_true", help="不使用语言模型特征")
     parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument(
+        "--device",
+        default="auto",
+        help="语言模型评分设备：auto（有 GPU 就用 GPU）、cpu、cuda、cuda:0 或 mps",
+    )
     args = parser.parse_args(argv)
 
     sentences = json.loads(config.SENTENCES_PATH.read_text(encoding="utf-8"))["sentences"]
     scorer = None
     if not args.no_lm:
         if config.CHECKPOINT_PATH.exists() and config.TOKENIZER_PATH.exists():
-            scorer = LMScorer.from_files(config.CHECKPOINT_PATH, config.TOKENIZER_PATH)
-            print("language model loaded")
+            scorer = LMScorer.from_files(
+                config.CHECKPOINT_PATH, config.TOKENIZER_PATH, device=args.device
+            )
+            print(f"language model loaded on {scorer.device_label}")
         else:
             print("no checkpoint found, falling back to non-LM features")
 

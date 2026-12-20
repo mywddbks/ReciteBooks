@@ -17,12 +17,24 @@ from typing import Sequence
 
 import torch
 
+from .device import device_label, resolve_device
 from .model import GPTConfig, TinyGPT
 from .tokenizer import Tokenizer
 
 
 class LMScorer:
-    def __init__(self, model: TinyGPT, tokenizer: Tokenizer):
+    def __init__(
+        self,
+        model: TinyGPT,
+        tokenizer: Tokenizer,
+        device: torch.device | str | None = None,
+    ):
+        if device is None:
+            # 不指定时沿用模型当前所在设备（测试里传入的是 CPU 小模型）。
+            self.device = next(model.parameters()).device
+        else:
+            self.device = resolve_device(str(device))
+            model = model.to(self.device)
         self.model = model.eval()
         self.tokenizer = tokenizer
         self.block_size = model.cfg.block_size
@@ -31,12 +43,22 @@ class LMScorer:
         self.eos_id = tokenizer.eos_id
 
     @classmethod
-    def from_files(cls, checkpoint: Path | str, tokenizer_path: Path | str) -> "LMScorer":
+    def from_files(
+        cls,
+        checkpoint: Path | str,
+        tokenizer_path: Path | str,
+        device: str | None = "auto",
+    ) -> "LMScorer":
         tokenizer = Tokenizer.load(tokenizer_path)
+        # 先读到 CPU，再按目标设备搬运；checkpoint 里的权重本身始终是 CPU tensor。
         ckpt = torch.load(checkpoint, map_location="cpu", weights_only=True)
         model = TinyGPT(GPTConfig.from_dict(ckpt["config"]))
         model.load_state_dict(ckpt["model_state"])
-        return cls(model, tokenizer)
+        return cls(model, tokenizer, device=device)
+
+    @property
+    def device_label(self) -> str:
+        return device_label(self.device)
 
     @torch.no_grad()
     def token_nll(
@@ -77,16 +99,16 @@ class LMScorer:
         for start in range(0, len(jobs), batch_size):
             batch = jobs[start:start + batch_size]
             width = max(len(job[2]) for job in batch)
-            x = torch.full((len(batch), width), self.pad_id, dtype=torch.long)
-            mask = torch.zeros((len(batch), width), dtype=torch.bool)
+            x = torch.full((len(batch), width), self.pad_id, dtype=torch.long, device=self.device)
+            mask = torch.zeros((len(batch), width), dtype=torch.bool, device=self.device)
             for r, (_, _, inp, _) in enumerate(batch):
-                x[r, width - len(inp):] = torch.tensor(inp, dtype=torch.long)
+                x[r, width - len(inp):] = torch.tensor(inp, dtype=torch.long, device=self.device)
                 mask[r, width - len(inp):] = True
             logits, _ = self.model(x, pad_mask=mask)
             log_z = torch.logsumexp(logits.float(), dim=-1)
             for r, (i, chunk_idx, _, chunk) in enumerate(batch):
                 first = width - len(chunk)
-                target = torch.tensor(chunk, dtype=torch.long)
+                target = torch.tensor(chunk, dtype=torch.long, device=self.device)
                 picked = logits[r, first:first + len(chunk)].gather(1, target[:, None]).squeeze(1)
                 nll = (log_z[r, first:first + len(chunk)] - picked).tolist()
                 parts[i].append((chunk_idx, nll))

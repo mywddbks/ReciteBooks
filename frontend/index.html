@@ -4,17 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>背书工具</title>
+<link rel="icon" href="data:,">
 <style>
 :root {
   --bg: #f5f4ef; --card: #ffffff; --ink: #1f2328; --muted: #6b7280; --line: #e4e1d8;
   --accent: #2f6f5e; --accent-ink: #ffffff; --soft: #edf3f0; --good: #1a7f4b; --bad: #c0392b;
   --warn: #9a6700; --chip: #f0eee7;
+  --quiz-0: #f1f0ea; --quiz-1: #e2eee7; --quiz-2: #c6e0d1; --quiz-3: #8cc3a6;
+  --quiz-3-ink: #11261d; --quiz-4: #2f6f5e; --quiz-4-ink: #ffffff;
+  --quiz-picked: #ffe8a3; --quiz-picked-ink: #3b2a00;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14171a; --card: #1c2024; --ink: #e8e8e8; --muted: #9aa3ad; --line: #2c3238;
     --accent: #6fbf9f; --accent-ink: #10201a; --soft: #222b29; --good: #4cc38a; --bad: #ff7b72;
     --warn: #d29922; --chip: #252a30;
+    --quiz-0: #242a2f; --quiz-1: #263c34; --quiz-2: #315847; --quiz-3: #4f8f75;
+    --quiz-3-ink: #08120e; --quiz-4: #9fe0c3; --quiz-4-ink: #10201a;
+    --quiz-picked: #6b5312; --quiz-picked-ink: #fff7dd;
   }
 }
 * { box-sizing: border-box; }
@@ -69,6 +76,23 @@ input.blank:focus, select.blank:focus { box-shadow: 0 0 0 3px rgba(47,111,94,.2)
 .blank.ok { border-color: var(--good); color: var(--good); }
 .blank.bad { border-color: var(--bad); color: var(--bad); }
 .blank:disabled { opacity: 1; }
+.q-token {
+  font: inherit; line-height: inherit; border: 1px solid transparent; border-radius: 5px;
+  padding: 0 .06em; margin: 0; color: inherit; background: transparent; cursor: pointer;
+  vertical-align: baseline;
+}
+.q-token.lv-0, .swatch.lv-0 { background: var(--quiz-0); }
+.q-token.lv-1, .swatch.lv-1 { background: var(--quiz-1); }
+.q-token.lv-2, .swatch.lv-2 { background: var(--quiz-2); }
+.q-token.lv-3, .swatch.lv-3 { background: var(--quiz-3); color: var(--quiz-3-ink); }
+.q-token.lv-4, .swatch.lv-4 { background: var(--quiz-4); color: var(--quiz-4-ink); }
+.q-token:disabled { cursor: default; opacity: 1; }
+.q-token:not(:disabled):hover { outline: 2px solid var(--accent); outline-offset: 1px; }
+.q-token.picked { background: var(--quiz-picked); color: var(--quiz-picked-ink); box-shadow: inset 0 0 0 2px var(--warn); }
+.quiz-legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 10px; }
+.swatch { display: inline-block; width: 18px; height: 14px; border-radius: 4px; border: 1px solid var(--line); }
+#quiz-pick-info { margin-left: 8px; }
+.item-foot-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .actions, .rating { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
 button.act {
   border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 9px;
@@ -140,6 +164,7 @@ table.info td:first-child { color: var(--muted); width: 120px; }
   </div>
   <nav>
     <button data-tab="study" class="active">复习</button>
+    <button data-tab="quiz">背题</button>
     <button data-tab="browse">浏览</button>
     <button data-tab="settings">设置</button>
   </nav>
@@ -180,6 +205,41 @@ table.info td:first-child { color: var(--muted); width: 120px; }
         <button class="act" data-q="hard">模糊<kbd>2</kbd></button>
         <button class="act" data-q="good">记得<kbd>3</kbd></button>
         <button class="act" data-q="easy">熟练<kbd>4</kbd></button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-quiz" hidden>
+    <div class="card">
+      <div class="meta">
+        <span class="badge">背题模式</span>
+        <span class="badge new">只练不记进度</span>
+        <span id="quiz-kind"></span>
+        <span id="quiz-score"></span>
+      </div>
+      <div class="path" id="quiz-path"></div>
+      <p class="ctx" id="quiz-before"></p>
+      <div class="sentence" id="quiz-text">加载中…</div>
+      <p class="ctx" id="quiz-after"></p>
+      <div class="quiz-legend">
+        <span>token 重要度：弱</span>
+        <span class="swatch lv-0"></span><span class="swatch lv-1"></span>
+        <span class="swatch lv-2"></span><span class="swatch lv-3"></span>
+        <span class="swatch lv-4"></span>
+        <span>强</span>
+        <span id="quiz-pick-info"></span>
+      </div>
+      <p class="note">颜色越深，token 在本句中的相对重要度越高。点击 token 选中 / 取消，再点「挖空所选」；答完后也可以随时「重新选词」调整空位。背题模式只读取书籍和生成题目，不会写入复习进度。</p>
+      <div class="feedback" id="quiz-feedback" hidden></div>
+      <div class="actions">
+        <button class="act primary" id="btn-quiz-make" disabled>挖空所选</button>
+        <button class="act" id="btn-quiz-clear">清空选择</button>
+        <button class="act primary" id="btn-quiz-check" hidden>检查<kbd>Enter</kbd></button>
+        <button class="act" id="btn-quiz-reveal" hidden>看答案</button>
+        <button class="act" id="btn-quiz-reselect" hidden>重新选词</button>
+        <button class="act" id="btn-quiz-prev" disabled>上一句</button>
+        <button class="act" id="btn-quiz-next" disabled>下一句</button>
+        <button class="act" id="btn-quiz-random" disabled>随机换一句</button>
       </div>
     </div>
   </section>
@@ -277,6 +337,7 @@ var state = {
   book: null,
   settings: loadSettings(),
   queue: [], qi: 0, item: null, result: null, busy: false,
+  quiz: { data: null, item: null, result: null, revealed: false, answers: [], picks: [], busy: false },
   browse: { items: [], offset: 0, total: 0, openId: null }
 };
 
@@ -518,6 +579,226 @@ async function skip() {
   await showCurrent();
 }
 
+/* ---------- 背题模式：只读，不影响复习进度 ---------- */
+function resetQuiz() {
+  var q = state.quiz;
+  q.data = null; q.item = null; q.result = null; q.revealed = false;
+  q.answers = []; q.picks = []; q.busy = false;
+  $("#quiz-feedback").hidden = true;
+  $("#quiz-feedback").innerHTML = "";
+}
+async function loadQuizRandom(exclude) {
+  var q = state.quiz;
+  if (q.busy) return;
+  q.busy = true;
+  showError("");
+  try {
+    var path = "/api/quiz/random" + (exclude != null ? "?exclude=" + encodeURIComponent(exclude) : "");
+    q.data = await api(path);
+    q.item = null; q.result = null; q.revealed = false; q.answers = []; q.picks = [];
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    q.busy = false;
+    renderQuiz();
+  }
+}
+async function loadQuizSentence(id) {
+  var q = state.quiz;
+  if (q.busy) return;
+  q.busy = true;
+  showError("");
+  try {
+    q.data = await api("/api/quiz/" + id);
+    q.item = null; q.result = null; q.revealed = false; q.answers = []; q.picks = [];
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    q.busy = false;
+    renderQuiz();
+  }
+}
+function toggleQuizPick(index) {
+  var q = state.quiz;
+  if (!q.data || q.item || q.busy) return;
+  var pos = q.picks.indexOf(index);
+  if (pos >= 0) q.picks.splice(pos, 1); else q.picks.push(index);
+  q.picks.sort(function (a, b) { return a - b; });
+  renderQuiz();
+}
+async function makeQuizCloze() {
+  var q = state.quiz;
+  if (!q.data || q.item || q.busy || !q.picks.length) return;
+  var spans = q.picks.map(function (i) {
+    var t = q.data.tokens[i];
+    return { start: t.start, end: t.end };
+  });
+  q.busy = true;
+  showError("");
+  try {
+    q.item = await api("/api/quiz/cloze", {
+      method: "POST",
+      body: JSON.stringify({ sentence_id: q.data.id, spans: spans, mode: "input" })
+    });
+    q.result = null; q.revealed = false; q.answers = []; q.picks = [];
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    q.busy = false;
+    renderQuiz();
+  }
+}
+function quizReselect() {
+  var q = state.quiz;
+  if (!q.item) return;
+  var picked = [];
+  q.item.blanks.forEach(function (b) {
+    q.data.tokens.forEach(function (t) {
+      if (t.start >= b.start && t.end <= b.end) picked.push(t.index);
+    });
+  });
+  q.item = null; q.result = null; q.revealed = false; q.answers = []; q.picks = picked;
+  renderQuiz();
+}
+async function quizCheck(reveal) {
+  var q = state.quiz;
+  if (!q.item || q.result || q.busy) return;
+  q.busy = true;
+  showError("");
+  try {
+    var answers = reveal ? [] : Array.prototype.map.call(
+      document.querySelectorAll("#quiz-text .quiz-blank"),
+      function (el) { return el.value.trim(); }
+    );
+    var result = await api("/api/quiz/check", {
+      method: "POST",
+      body: JSON.stringify({ key: q.item.key, answers: answers })
+    });
+    q.answers = answers; q.result = result; q.revealed = !!reveal;
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    q.busy = false;
+    renderQuiz();
+  }
+}
+function renderQuizCloze(item, result, answers, revealed) {
+  var box = $("#quiz-text");
+  box.innerHTML = "";
+  var tokens = state.quiz.data.tokens;
+  var blanks = item.blanks;
+  var bi = 0;
+  tokens.forEach(function (t) {
+    while (bi < blanks.length && blanks[bi].end <= t.start) bi += 1;
+    var b = bi < blanks.length ? blanks[bi] : null;
+    if (b && t.start >= b.start && t.end <= b.end) {
+      if (t.start === b.start) {
+        var el = document.createElement("input");
+        el.type = "text";
+        el.className = "blank quiz-blank";
+        el.dataset.index = String(b.index);
+        el.autocomplete = "off";
+        el.spellcheck = false;
+        el.maxLength = b.length + 6;
+        el.style.width = (Math.max(2, b.length) * 1.1 + 1.2) + "em";
+        el.value = answers && answers[b.index] != null ? answers[b.index] : "";
+        if (result) {
+          el.disabled = true;
+          if (!revealed) {
+            var r = result.results[b.index];
+            if (r) el.classList.add(r.correct ? "ok" : "bad");
+          }
+        }
+        el.addEventListener("keydown", function (e) {
+          if (e.key === "Enter") { e.preventDefault(); quizCheck(false); }
+        });
+        box.append(el);
+      }
+      return;
+    }
+    var span = document.createElement("span");
+    span.className = "q-token lv-" + t.level;
+    span.textContent = t.text;
+    box.append(span);
+  });
+  var first = box.querySelector(".quiz-blank");
+  if (first && !result) first.focus();
+}
+function renderQuizFeedback(result, revealed) {
+  var fb = $("#quiz-feedback");
+  fb.innerHTML = "";
+  var wrong = 0;
+  result.results.forEach(function (r, i) {
+    if (r.correct) return;
+    wrong += 1;
+    var row = document.createElement("div");
+    row.className = "fb-row bad";
+    var html = "第 " + (i + 1) + " 空：应为 <b>" + esc(r.expected) + "</b>";
+    if (r.similarity >= 0.5) html += "（很接近了）";
+    if (r.lm_plausible) html += ' <span class="hint">模型觉得你的填法在这个语境里也说得通，可以自己判断</span>';
+    row.innerHTML = html;
+    fb.append(row);
+  });
+  var head = document.createElement("div");
+  head.className = "fb-row " + (wrong && !revealed ? "" : "ok");
+  head.textContent = revealed ? "参考答案" : (wrong ? "有 " + wrong + " 处需要订正" : "全部正确");
+  fb.insertBefore(head, fb.firstChild);
+  var full = document.createElement("div");
+  full.className = "full";
+  full.textContent = result.text;
+  fb.append(full);
+  var note = document.createElement("p");
+  note.className = "note";
+  note.textContent = "背题模式：本次作答不计入复习进度。";
+  fb.append(note);
+}
+function renderQuiz() {
+  var q = state.quiz, d = q.data;
+  $("#quiz-kind").textContent = d ? (KIND[d.kind] || d.kind) : "";
+  $("#quiz-score").textContent = d && d.score != null ? "重要性 " + d.score.toFixed(2) : "";
+  $("#quiz-path").textContent = d
+    ? [d.chapter_title, d.section_title, d.subsection].filter(Boolean).join(" › ") : "";
+  $("#quiz-before").textContent = d ? (d.prev || "") : "";
+  $("#quiz-after").textContent = d ? (d.next || "") : "";
+  $("#quiz-pick-info").textContent = q.item
+    ? (q.result ? "已提交，可重新选词" : "已挖 " + q.item.blanks.length + " 处")
+    : (d ? "已选 " + q.picks.length + " 个 token" : "");
+  $("#btn-quiz-make").disabled = !d || !q.picks.length || !!q.item || q.busy;
+  $("#btn-quiz-make").hidden = !!q.item;
+  $("#btn-quiz-clear").hidden = !!q.item;
+  $("#btn-quiz-check").hidden = !q.item || !!q.result;
+  $("#btn-quiz-reveal").hidden = !q.item || !!q.result;
+  $("#btn-quiz-reselect").hidden = !q.item;
+  $("#btn-quiz-prev").disabled = !d || d.prev_id == null || q.busy;
+  $("#btn-quiz-next").disabled = !d || d.next_id == null || q.busy;
+  $("#btn-quiz-random").disabled = !d || q.busy;
+  var fb = $("#quiz-feedback");
+  fb.hidden = !q.item || !q.result;
+  if (!q.item) fb.innerHTML = "";
+  var box = $("#quiz-text");
+  if (!d) { box.textContent = "加载中…"; return; }
+  if (!q.item) {
+    box.innerHTML = "";
+    d.tokens.forEach(function (t) {
+      var el = document.createElement("button");
+      el.type = "button";
+      el.className = "q-token lv-" + t.level + (q.picks.indexOf(t.index) >= 0 ? " picked" : "");
+      el.textContent = t.text;
+      el.disabled = !t.can_blank;
+      el.title = "重要度 " + t.importance.toFixed(2) + (t.can_blank ? " · 点击选中/取消" : " · 不可挖空");
+      if (t.can_blank) el.addEventListener("click", function () { toggleQuizPick(t.index); });
+      box.append(el);
+    });
+    return;
+  }
+  renderQuizCloze(q.item, q.result, q.answers, q.revealed);
+  if (q.result) renderQuizFeedback(q.result, q.revealed);
+}
+async function practiceQuizOne(id) {
+  switchTab("quiz", true);
+  await loadQuizSentence(id);
+}
+
 /* ---------- 浏览 ---------- */
 async function loadBrowse(reset) {
   var b = state.browse;
@@ -550,10 +831,12 @@ function renderBrowse() {
       "</div>" +
       '<p class="item-text">' + esc(it.text) + "</p>" +
       '<div class="item-foot"><span>' + esc([it.chapter_title, it.section_title].filter(Boolean).join(" › ")) +
-        '</span><button class="act" data-practice="' + it.id + '">练习这句</button></div>' +
+        '</span><span class="item-foot-actions"><button class="act" data-practice="' + it.id + '">练习这句</button>' +
+        '<button class="act" data-quiz="' + it.id + '">背题</button></span></div>' +
       '<div class="detail" hidden></div>';
     card.querySelector(".item-text").addEventListener("click", function () { toggleDetail(card, it.id); });
     card.querySelector("[data-practice]").addEventListener("click", function () { practiceOne(it.id); });
+    card.querySelector("[data-quiz]").addEventListener("click", function () { practiceQuizOne(it.id); });
     list.append(card);
   });
   $("#browse-more").hidden = state.browse.offset >= state.browse.total;
@@ -584,12 +867,13 @@ async function practiceOne(id) {
 }
 
 /* ---------- 导航与设置 ---------- */
-function switchTab(name) {
-  ["study", "browse", "settings"].forEach(function (t) { $("#tab-" + t).hidden = t !== name; });
+function switchTab(name, skipQuizLoad) {
+  ["study", "quiz", "browse", "settings"].forEach(function (t) { $("#tab-" + t).hidden = t !== name; });
   document.querySelectorAll("nav button").forEach(function (b) {
     b.classList.toggle("active", b.dataset.tab === name);
   });
   if (name === "browse" && !state.browse.items.length) loadBrowse(true);
+  if (name === "quiz" && !state.quiz.data && !skipQuizLoad) loadQuizRandom();
 }
 function syncSettingsForm() {
   $("#s-difficulty").value = state.settings.difficulty;
@@ -620,6 +904,26 @@ $("#btn-check").addEventListener("click", function () { check(false); });
 $("#btn-reveal").addEventListener("click", function () { check(true); });
 $("#btn-skip").addEventListener("click", skip);
 $("#btn-again").addEventListener("click", startRound);
+$("#btn-quiz-make").addEventListener("click", makeQuizCloze);
+$("#btn-quiz-clear").addEventListener("click", function () {
+  state.quiz.picks = [];
+  renderQuiz();
+});
+$("#btn-quiz-check").addEventListener("click", function () { quizCheck(false); });
+$("#btn-quiz-reveal").addEventListener("click", function () { quizCheck(true); });
+$("#btn-quiz-reselect").addEventListener("click", quizReselect);
+$("#btn-quiz-prev").addEventListener("click", function () {
+  var d = state.quiz.data;
+  if (d && d.prev_id != null) loadQuizSentence(d.prev_id);
+});
+$("#btn-quiz-next").addEventListener("click", function () {
+  var d = state.quiz.data;
+  if (d && d.next_id != null) loadQuizSentence(d.next_id);
+});
+$("#btn-quiz-random").addEventListener("click", function () {
+  var d = state.quiz.data;
+  loadQuizRandom(d ? d.id : null);
+});
 document.querySelectorAll("#rating button").forEach(function (b) {
   b.addEventListener("click", function () { rate(b.dataset.q); });
 });
@@ -638,6 +942,7 @@ $("#btn-reload").addEventListener("click", async function () {
     if (h.status !== "ok") throw new Error(h.error || "数据未就绪");
     await refreshBook();
     state.browse.items = []; state.browse.offset = 0;
+    resetQuiz();
     showError("");
   } catch (e) { showError(e.message); }
 });

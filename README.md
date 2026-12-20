@@ -4,13 +4,13 @@
 
 1. 把一本已经处理好换行的电子书解析成句子，并在这些句子上从零训练一个小型 GPT；
 2. 用「中心度 + 关键词密度 + 新颖度 + 位置先验」四个特征给每句可训练的句子计算重要性，并排出少重复的学习顺序；
-3. 通过挖空（填空题 / 选择题）帮助记忆书中内容，背后是 FastAPI，前端是一个单文件 HTML 应用。
+3. 通过挖空（填空题 / 选择题）帮助记忆书中内容：既可以按 SM-2 进度「复习」，也可以在「背题」模式里随时对任意句子、任意 token 挖空练习（不记进度）。背后是 FastAPI，前端是一个单文件 HTML 应用。
 
-整个项目离线运行，不需要 GPU，也不调用任何外部模型接口。
+整个项目离线运行，不调用任何外部模型接口。训练和推理默认自动选择 GPU（CUDA / Apple MPS），没有可用 GPU 时退回 CPU；本项目的开发与验证环境没有 GPU，实际结果由 CPU 产出。
 
 ## 快速开始
 
-环境：Windows + PowerShell 5.1，Python 3.14.6，训练使用 CPU。本项目使用虚拟环境 `.venv`。
+环境：Windows + PowerShell 5.1，Python 3.14.6。训练和推理会自动选择 CUDA、MPS 或 CPU。本项目使用虚拟环境 `.venv`。
 
 ```powershell
 # 如尚未创建虚拟环境
@@ -20,6 +20,8 @@ python -m venv .venv
 # 如果 venv 自带的旧 pip 查不到包，先升级 pip
 python -m pip --python .\.venv\Scripts\python.exe install --upgrade pip
 ```
+
+如果要在 GPU 上运行，请先按 PyTorch 官方方式安装与本机 CUDA 匹配的 torch 2.14.1（与 `requirements.txt` 中固定的大版本一致即可，之后安装 requirements 时不会重复下载），再用 `.\.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available())"` 确认。
 
 需要把原始书籍放在工作区根目录的 `book_processed.txt`（约 72 万字节，`data/section_overrides.json` 中记录了 56 处“第X节”标题的长度标注，`data/line_fixes.json` 记录了 1 处上游换行错位）。然后按顺序运行：
 
@@ -45,17 +47,73 @@ python -m pip --python .\.venv\Scripts\python.exe install --upgrade pip
 
 ## 使用方法
 
-打开首页后有三个页签：
+打开首页后有四个页签：
 
 - **复习**：按当前设置出一轮题。每题在句子中挖掉若干实词，输入答案或从下拉框选择，点击「检查」判题；答错会显示正确答案，并给出语言模型对“你的填法与原文哪个更自然”的判断提示。判题后可用「忘了 / 勉强 / 记得 / 很熟」评分，评分后自动进入下一题。
   - 难度：简单（挖约 20% 实词，最多 2 空，提示首字）、中等（约 30%，最多 4 空）、困难（约 50%，最多 8 空）。
   - 模式：输入 / 选择。选择题的干扰项取同词性、长度相近的词，并用语言模型挑出填进去最通顺的三个。
   - 「忘了」会把这句安排到 10 分钟后复习，同时在前端当前这一轮的末尾再追加一次，让它在本轮重现。
   - 一轮结束后可按「再来一轮」继续。
+- **背题**：不排复习计划，随时抽一句可背诵句子来背。页面把句子切成模型使用的 token，按「背题 token 重要度」用 5 档背景色着色（0 级最弱、4 级最强；标点、停用词和不可挖空 token 为 0 级且不能选中）。点击任意可选 token 选中或取消，再点「挖空所选」生成填空题；作答后可「检查」或按 Enter 判题，也可直接「看答案」，或随时点「重新选词」保留/调整空位再挖一次。支持「上一句 / 下一句 / 随机换一句」。浏览页每一句也带有「背题」按钮，可以直接跳到该句。背题模式只调用只读、出题和判题接口，**不读写复习进度、不创建复习卡，也不影响任何评分与调度**。
 - **浏览**：按学习顺序 / 重要性 / 书本顺序浏览全书句子，可按章节、状态筛选和搜索；点击句子可展开四个重要性特征、学习排名、所属章节和相邻句。
 - **设置**：调整难度、题型、题量、出题顺序，并查看语言模型、重要性的权重与说明。设置保存在浏览器 localStorage。
 
 复习进度保存在 `data/progress.json`，页面「重新加载数据」会重新读取数据文件，设置页可以清空进度。
+
+## 兼容其它书籍
+
+本仓库默认的解析规则、栏目名和正则都是围绕当前这本政治理论教材写的；换书时不要把这本书的特殊规则当成通用规则，而是写一份**书籍排版配置（profile）**。配置机制在 `backend/prepare.py` 中，已提供 `profiles/plain.json` 作为常见纯文本教材的示例。
+
+### 处理流程
+
+1. 先弄清楚新书的排版（不要直接把正文读进主对话，可让子代理按小片段查看）：章、节、小节、编号条目各自怎么开头；有没有“学习要点 / 本章小结 / 课后思考”等栏目名，它们分别是标题还是正文块；节标题是否与正文同一行；段落之间是否用空行分隔；脚注号、行内引文、出处和页码是什么格式；书里的引文/标题是否可能被误切成残片。
+2. 复制 `profiles/plain.json` 为自己的配置，例如 `profiles/mybook.json`，只修改需要改的字段。正则写在 JSON 字符串里，反斜杠要写两次（例如 `\\d`）。加载时会校验字段名、正则语法和枚举值，写错会直接给出错误信息。
+3. 建议每本书使用独立的输出目录，避免覆盖默认书的数据与模型：
+
+```powershell
+$env:BOOK_PATH = "D:\books\mybook.txt"
+$env:DATA_DIR  = "D:\bookdata\mybook\data"
+$env:MODEL_DIR = "D:\bookdata\mybook\models"
+
+.\.venv\Scripts\python.exe -m backend.prepare --profile profiles\mybook.json
+.\.venv\Scripts\python.exe -m backend.train --device auto
+.\.venv\Scripts\python.exe -m backend.importance
+.\.venv\Scripts\python.exe -m backend.app
+```
+
+上面的环境变量只在当前 PowerShell 会话有效；启动应用时必须使用同一组变量，才能读到刚刚生成的 `sentences.json`、`importance.json` 和模型。也可以直接用 `--book` 指定输入书；`DATA_DIR` / `MODEL_DIR` 的覆盖关系见 `backend/config.py`。
+
+4. 换书后必须重新运行 `prepare` → `train` → `importance`：分词器词表、模型、重要性和挖空缓存都依赖新语料。使用默认书时 `prepare` 会自动读取 `data/section_overrides.json` 和 `data/line_fixes.json`；显式指定 `--profile` 时不会自动套用这两个默认书的人工标注（需要时用 `--overrides` / `--line-fixes` 显式传）。
+
+### profile 字段
+
+| 字段 | 默认值（默认书） | 说明 |
+| --- | --- | --- |
+| `name` | `"default"` | 配置名，会写进 `sentences.json` 的 `stats.profile` 和 prepare 输出 |
+| `labels` | `{"学习要点":"keypoints","本章小结":"summary","课后思考":"questions","结语":"chapter","导论":"body"}` | 行首栏目名 → 块类型。块类型只能是 `body`、`keypoints`、`summary`、`questions`、`chapter`。栏目名后可有全角/半角冒号；`chapter` 表示开始新章并用栏目名作章标题；`keypoints`/`summary` 下的编号条目分别是 `keypoint`/`summary`，`questions` 下的编号条目是 `question`（不可训练） |
+| `chapter_re` | `^第[一二三四五六七八九十百千〇零两\d]+章` | 行首章标题正则；`null` 表示不识别章标题 |
+| `section_re` | `^第…节` | 行首节标题正则；`null` 关闭 |
+| `subsection_re` | `^[一二三四五六七八九十百]+、` | 行首小节标题正则；`null` 关闭 |
+| `item_re` | `^\d{1,2}\.(?!\d)` | 行首编号条目（匹配到的编号被剥掉，其余是条目文字）；`null` 关闭 |
+| `inline_item_re` | 默认书用于识别“1. … 2. …”压平列表 | 行内编号列表正则；匹配到的整段会标为不可训练的 `list`；`null` 关闭 |
+| `source_re` | 默认书 `——…（日期）` | 引语出处正则，**必须恰好有 1 个捕获组**（捕获组内容是出处文本）；`null` 关闭 |
+| `section_title_mode` | `"override"` | 节标题的取法：`override` 用逐行人工标注的标题长度（默认书节标题与正文无分隔，故需标注）；`inline` 把节号后到 `title_cut_re` 之前整段当标题（适合“第X节 标题”独立成行或标题较短的书）；`none` 只拆出节号，标题文字留在正文 |
+| `heading_style` | `"format"` | `format` 保留“第X章/第X节”标记并在标记后补空格；`title` 只用去掉标记后的标题文字（保留 `section` 标记本身时若标题为空会退回标记） |
+| `title_cut_re` | 默认书用于在栏目名/下一个节标题处截断 | 标题截断正则；找到的第一个匹配之前算标题；`null` 表示一直取到行尾 |
+| `split_glued` | `true` | 是否拆开行中粘连的标题、栏目名和行末页码。**注意：行中粘连拆分规则目前按默认书的排版硬编码**（学习要点/本章小结/课后思考/结语/第X章/节及页码）；其它书建议设为 `false`，让一行作为一段处理 |
+| `blank_line_paragraphs` | `false` | 是否把空行当作段落结束并合并段内硬断行。纯文本教材通常设为 `true`；默认书一行一段，设为 `false` |
+| `strip_footnotes` | `true` | 去掉 ①–⑫ 脚注号；其它书没有这类脚注可设为 `false` |
+| `strip_inline_citations` | `true` | 去掉默认书格式的行内引文（`《…》…页/期。`）；其它书务必检查这个规则是否会误删正文，必要时设为 `false` |
+| `initial_chapter_title` | `"导论"` | 第一个章标题出现之前的内容归到哪个初始章 |
+
+解析器还有一些与排版无关的通用启发式：连续多行没有句末标点会合并为一段/一句；超过 120 字按分号、超过 160 字按逗号尝试切分（每部分至少 30 字）；45 字以上完全没有标点的“句子”按残片处理；引号/书名号不配对时标为 `damaged`。这些规则保证默认书的解析质量，但如果新书有大量合法的无标点长句，会被判为 `fragment`，需要在理解 `backend/prepare.py` 后调整阈值或单独扩展 profile；当前 profile 不能配置这些阈值。
+
+### 通用解析的适用范围与限制
+
+- 输入必须是已经处理好换行的**纯文本**；本工具不从 PDF / EPUB / DOCX 抽文字，也不自动检测排版，需要先用外部工具提取文本并尽量清理页眉、页脚和页码。
+- 能通过 profile 适配的是：章/节/小节/编号条目、栏目名分块、行内列表、出处、脚注和引文、空行分段、标题展示形式。像默认书那样“节标题和正文完全无分隔、必须逐行人工标注长度”的情况需要 `section_title_mode="override"` 加标注文件，不能只靠正则猜。
+- `split_glued` 的行中拆分规则是默认书专用的；更复杂的中文粘贴排版（一栏里混排多个栏目、行中页码、压平表格）可能需要改 `backend/prepare.py` 或先把文本预处理干净。
+- 通用流程目前用合成样例做了单元测试（`tests/test_profile.py`），**还没有拿第二本真实电子书做过完整验证**。
 
 ## 数据与解析
 
@@ -118,7 +176,20 @@ vocab=2238 tokens=232239
 - 4 层、6 头、192 维、上下文长度 128、dropout 0.15
 - 参数量 2,234,112
 - batch 16、AdamW 学习率 1e-3 余弦退火到 1e-4、weight decay 0.1、warmup 60 步
-- 验证集按章留出（随机 18% 的章，实际为第 4、13、14 章），用验证损失早停（patience 6），最多 30 分钟
+- 验证集优先按章留出（随机 18% 的章，实际为第 4、13、14 章），用验证损失早停（patience 6），最多 30 分钟；如果书里没有至少两个可用的章，或按章划分后训练/验证流不足以组成一个块，`train.py` 会自动退化为按句子确定性抽取验证集（checkpoint 的 `meta.val_split` 记录 `chapter` / `sentence` / `sentence_fallback`）
+
+### 计算设备与 GPU
+
+设备解析集中在 `backend/device.py`：
+
+- `auto`（默认）：有 CUDA 就用第一块 CUDA GPU，其次 Apple Silicon 的 MPS，最后 CPU；
+- 显式写 `cuda` / `cuda:0` / `mps`：当前环境没有对应 GPU 时直接抛出错误，不会悄悄退回 CPU 让人误以为在用 GPU；`gpu` 是“优先 CUDA，否则 MPS”的别名；
+- 优先级：命令行显式参数 > `MODEL_DEVICE` 环境变量 > `auto`。`MODEL_DEVICE` 对训练、重要性计算、交互式服务都生效，例如 `$env:MODEL_DEVICE = "cpu"` 可以强制走 CPU；
+- 训练用 `backend.train --device cuda:0`（或 `auto`/`cpu`/`mps`）；服务启动时加载模型、`backend.importance` 的评分器都按同一套规则选设备。`/api/health` 和 `/api/book` 的 `model.device` 会显示实际设备；
+- 保存 checkpoint 时权重统一转成 CPU tensor，加载时先 `map_location="cpu"` 再搬到目标设备，所以 CPU 训练出的权重可以直接在 GPU 机器上加载，GPU 训练的权重也能在 CPU 机器上加载；
+- 训练用 `torch.randperm(..., device=device)`、输入块和模型在同一设备上；`LMScorer` 内部按 `self.device` 创建输入张量。
+
+验证情况：`tests/test_device.py` 覆盖了设备解析、无 GPU 时显式请求 CUDA/MPS 报错、`MODEL_DEVICE` 环境变量、CPU 评分器；完整的 CPU 训练/评分流程已实际跑通。开发机安装的是 `torch 2.14.1+cpu` 且没有 GPU，因此**没有在真实 GPU 上跑过训练或推理**。
 
 语料格式为 `<bos> 句子 <eos> <bos> 句子 <eos> ...`，只用可训练句子（`body` / `summary` / `keypoint`），标题、思考题、出处等不进语料。评分时在“上文 + `<eos>`”后固定插入 `<bos>`，与训练分布一致。
 
@@ -179,6 +250,16 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 
 选择题干扰项：同词性、长度相近、未出现在句中的词作为候选池，用语言模型比较填入该空后上下文的通顺程度，选最通顺的三个，且保证有唯一正确答案。
 
+### 背题模式的 token 重要度
+
+背题模式不沿用“按难度自动挑几个词挖空”的逻辑，而是给句子中的**每个模型 token** 标一个句内相对重要度，让用户自己决定挖哪里：
+
+1. 用逐字 tokenizer 的 `encode_with_spans` 得到 token 的字符区间（模型存在时）；没有模型时用同一套 tokenizer 规则切分。汉字逐字、拉丁词/数字串整体成 token、标点逐 token。
+2. 用 jieba 找出句内的信息词（单字实词也算，停用词、虚词和标点不算），按上面的关键度公式（IDF 归一化 × 意外程度 × 长度系数 × 常用度）给每个词打分。意外程度仍由语言模型在给定上文时的逐 token NLL 相对全句平均值归一化得到。
+3. 每个 token 取与它字符区间重叠的信息词的最大关键度，再除以本句最大关键度并截断到 `[0, 1]`。因此**同一句内**颜色是相对强弱，不同句子的亮度不能直接比较。
+4. 分档：0 表示没有实词重叠（标点、停用词等）；`(0, 0.4)` 为 1 档；`[0.4, 0.65)` 为 2 档；`[0.65, 0.85)` 为 3 档；`>= 0.85` 为 4 档。前端用 5 种背景色显示，3/4 档会自动选对比色文字。
+5. `can_blank` 取决于规范化后是否非空：纯标点、空白不能挖空。用户可以选任意多个 token 范围，后端要求每个范围的起止点都落在 token 边界上，并把相邻/重叠范围合并；`normalize_answer` 后为空的范围会被拒绝。自定义题的 key 由 `句子ID|模式|各空起止字符区间` 组成，判题仍复用与普通挖空相同的规范化、相似度和语言模型提示逻辑。
+
 判题：`normalize_answer` 先做 NFKC 全角转半角，去掉空白和标点，拉丁字母转小写，再与原文精确比较；同时返回字符串相似度。答错时，若语言模型认为“你的填法”在上下文中的平均 NLL 与原文相差不超过 1.0，会提示“模型觉得你的填法也说得通”。题目 key 固定为 `句子ID|难度|模式|空数`，同一参数总是生成同一道题。
 
 ## 复习调度（`backend/review.py`）
@@ -190,12 +271,16 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/` | 单文件前端 |
-| GET | `/api/health` | 服务、模型、数据就绪状态 |
-| GET | `/api/book` | 书籍统计、章节、模型与权重信息、进度 |
+| GET | `/api/health` | 服务、模型、数据就绪状态，含实际推理设备 |
+| GET | `/api/book` | 书籍统计、章节、模型与权重信息、进度；`model.device` 为实际推理设备 |
 | GET | `/api/sentences` | 句子列表（order、chapter、q、status、limit、offset） |
 | GET | `/api/sentences/{id}` | 句子详情与重要性特征 |
 | POST | `/api/cloze` | 出一组挖空题（sentence_ids、difficulty、mode、n_blanks） |
 | POST | `/api/cloze/check` | 判题（key、answers） |
+| GET | `/api/quiz/random` | 背题：随机取一个可背诵句子并附带 token 重要度（可选 `exclude` 排除上一句的 id） |
+| GET | `/api/quiz/{sentence_id}` | 背题：取指定句子的 `tokens`（重要度、分档、`can_blank`）与相邻句 |
+| POST | `/api/quiz/cloze` | 背题：按 `sentence_id` + `spans` 任意挖空生成填空题或选择题；不记进度 |
+| POST | `/api/quiz/check` | 背题：判自定义挖空题；不读写进度 |
 | GET | `/api/queue` | 取一轮题（limit、order；到期复习优先，再补新句） |
 | POST | `/api/review` | 提交评分（sentence_id、quality） |
 | GET | `/api/progress` | 复习进度 |
@@ -204,13 +289,15 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 
 路径可用环境变量覆盖：`BOOK_PATH`、`DATA_DIR`、`MODEL_DIR`；测试时 `tests/conftest.py` 会指向临时目录。
 
+背题接口（`/api/quiz/*`）是只读的：不读取也不修改 `progress`、不生成复习卡、不影响队列；`/api/review` 只能用于普通挖空题返回的 key。自定义题和普通题的判题接口共享 `backend/cloze.py` 的规范化与语言模型提示逻辑，但题目 key 的前缀不同（自定义题为 `quiz|...`）。
+
 ## 测试与验证
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
-当前 50 个测试全部通过（`test_tokenizer.py`、`test_model.py`、`test_prepare.py`、`test_importance.py`、`test_cloze.py`、`test_review.py`、`test_api.py`）。
+当前 63 个测试全部通过（`test_tokenizer.py`、`test_model.py`、`test_prepare.py`、`test_importance.py`、`test_cloze.py`、`test_review.py`、`test_api.py`，以及新增的 `test_device.py`、`test_profile.py`、`test_train.py`）。这些测试覆盖设备解析与环境变量选择、通用 profile 校验与合成书籍解析、无章节语料的训练验证集回退、背题 token 重要度、自定义挖空和背题接口不写进度。
 
 已完成的验证：
 
@@ -218,11 +305,12 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 - 解析器 5 个缺陷逐项修复，补齐 5 条节标题长度标注（共 56 条），并把原书第 1003/1004 行之间的换行错位移回（`data/line_fixes.json`，只记录行号和移动字数，不改输入书）。子代理抽查了随机 10 条可训练正文句、全部 7 条 `list/fragment/damaged`、`questions` 块、`学习要点`/`本章小结` 粘连行、5 个节标题标注，以及换行错位修复；未发现新的误判。原书第 322–334 行的编号条目每条独立成行，按设计保留为 `body`（只有被压平成一段的列表才归入 `list`）；
 - 修复解析器后用最终语料重训：最佳验证损失 3.7272（困惑度 41.6，第 14 轮），20 轮早停，13.3 分钟；
 - 重训后运行 `backend.importance`，`importance.json` 只包含 4143 条可训练句且全部有 `novelty`；子代理复查了修复后的前 10/后 10 与 MMR 学习顺序：前 20 全部可训练（19 条 `body` + 1 条 `summary`），无短残句、问句或重复，前 10 均为强军、国家安全、法治等章节的核心论断；`id3543` 已完整（98 字，以“新的征程上”开头）；MMR 前 15 覆盖 8 个章节、相邻句相似度 0.03–0.12、无完全重复；后 10 为 7–13 字的低信息口号/答句，作为“最不重要”合理；
-- 启动真实服务后，`scripts/smoke_test.py` 对 `/api/health`、`/api/book`、`/api/sentences`、`/api/cloze`、`/api/cloze/check`、`/api/queue`、`/api/review` 的 56 项检查全部通过；无头 Chrome 实际点击前端完成“出题 → 作答 → 判题 → 看答案 → 评分 → 下一题 → 新轮 → 浏览 → 单句练习 → 设置”的 27 项检查全部通过，0 个控制台错误、0 个页面异常。
+- 启动真实服务后，`scripts/smoke_test.py` 的 71 项检查全部通过：覆盖 `/api/health`、`/api/book`、`/api/sentences`、`/api/cloze`、`/api/cloze/check`、`/api/queue`、`/api/review`，以及背题接口的 token 重要度字段、随机/指定句子、自定义挖空、判题和进度不变断言；`blanks_seen=[2,2,3,3,5,5]`。
+- 无头 Chrome 实际点击前端完成 43 项检查并全部通过：四页签、复习的“出题 → 作答 → 判题 → 看答案 → 评分 → 下一题”、设置切换选择题型、浏览页背题入口、背题页签的 token 多档着色、任意选择 token 挖空、答错反馈、看答案、重新选词后再挖、上一句/下一句/随机换句，以及背题前后 `/api/progress` 完全一致；0 个页面异常、0 个控制台错误。测试结束后已清空本轮测试写入的复习进度。
 
 尚未验证/已知限制：
 
-- 未在 GPU 上训练；CPU 训练一次约 12–15 分钟；
+- 当前环境没有 GPU，未在真实 GPU 上训练或推理；CUDA / MPS 的设备解析、`MODEL_DEVICE` 环境变量、无 GPU 时显式指定的报错和设备标签有单元测试覆盖，CPU 训练一次约 12–15 分钟。首次在 GPU 机器上运行请先用 `/api/health` 或训练日志确认实际设备；
 - 没有做真实用户长期记忆效果评估，重要性排序与挖空质量仅做了抽样人工检查；
 - `body` 中仍有少量非自足句型：14 条以问号结尾且同句无答案的可训练句、184 条短于 15 字的句子、3 组完全重复文本（共 6 条）。它们的学习顺序排名都靠后（前 15 未受影响），本次未改动解析类别，也未在 importance 中去重或过滤问句；
 - 分数排序的前列集中在第 13、14 章（前 10 有 7 条第 14 章，前 20 有 18 条第 13/14 章）；MMR 前 15 覆盖 8 章但未设置章节配额，如需更均衡可按章归一化或加配额；

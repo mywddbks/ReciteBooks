@@ -1,0 +1,18 @@
+{
+  "name": "plain",
+  "labels": {},
+  "chapter_re": "^第[一二三四五六七八九十百千零〇两\\d]+[章回卷部篇]",
+  "section_re": "^第[一二三四五六七八九十百千零〇两\\d]+节",
+  "subsection_re": "^[一二三四五六七八九十百]+[、.．]",
+  "item_re": "^\\d{1,2}[.．、)]",
+  "inline_item_re": null,
+  "source_re": null,
+  "section_title_mode": "inline",
+  "heading_style": "format",
+  "title_cut_re": null,
+  "split_glued": false,
+  "blank_line_paragraphs": true,
+  "strip_footnotes": false,
+  "strip_inline_citations": false,
+  "initial_chapter_title": "正文"
+}

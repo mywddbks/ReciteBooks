@@ -34,12 +34,13 @@ def load_idf(
 def load_scorer(
     checkpoint: Path | str = config.CHECKPOINT_PATH,
     tokenizer: Path | str = config.TOKENIZER_PATH,
+    device: str | None = "auto",
 ) -> LMScorer | None:
     """模型或词表缺失时返回 None，调用方应退回不依赖语言模型的方案。"""
     checkpoint, tokenizer = Path(checkpoint), Path(tokenizer)
     if not checkpoint.exists() or not tokenizer.exists():
         return None
-    return LMScorer.from_files(checkpoint, tokenizer)
+    return LMScorer.from_files(checkpoint, tokenizer, device=device)
 
 
 def build_contexts(sentences: Sequence[dict], n: int = 3) -> dict[int, str]:

@@ -179,3 +179,54 @@ def test_not_ready_app(tmp_path):
         assert c.get("/api/health").json()["status"] == "not_ready"
         assert c.get("/api/book").status_code == 503
         assert c.get("/api/sentences").status_code == 503
+
+
+def test_quiz_mode_is_read_only(client):
+    data = client.app.state.data
+    before = client.get("/api/progress").json()
+    progress_before = data.progress.path.read_text(encoding="utf-8") if data.progress.path.exists() else None
+
+    quiz = client.get("/api/quiz/random").json()
+    sid = quiz["id"]
+    assert quiz["tokens"] and "".join(t["text"] for t in quiz["tokens"])
+    assert all(0.0 <= t["importance"] <= 1.0 for t in quiz["tokens"])
+    assert client.get(f"/api/quiz/{sid}").json()["text"] == quiz["text"]
+
+    token = next(t for t in quiz["tokens"] if t["can_blank"])
+    made = client.post(
+        "/api/quiz/cloze",
+        json={"sentence_id": sid, "spans": [{"start": token["start"], "end": token["end"]}]},
+    )
+    assert made.status_code == 200
+    item = made.json()
+    assert item["custom"] and item["key"].startswith("quiz|")
+    assert "answer" not in item["blanks"][0]
+
+    answers = client.post("/api/quiz/check", json={"key": item["key"], "answers": [""]}).json()
+    expected = answers["results"][0]["expected"]
+    assert client.post(
+        "/api/quiz/check", json={"key": item["key"], "answers": [expected]}
+    ).json()["all_correct"]
+
+    # 题目参数不对：非可背诵句、残片、非 token 边界、空范围
+    heading = next(s for s in data.sentences if not s["trainable"])
+    assert client.get(f"/api/quiz/{heading['id']}").status_code == 400
+    assert client.post(
+        "/api/quiz/cloze",
+        json={"sentence_id": heading["id"], "spans": [{"start": 0, "end": 1}]},
+    ).status_code == 400
+    assert client.post(
+        "/api/quiz/cloze",
+        json={"sentence_id": sid, "spans": [{"start": 0, "end": max(1, len(quiz["text"]) + 1)}]},
+    ).status_code == 400
+    assert client.post(
+        "/api/quiz/cloze", json={"sentence_id": sid, "spans": []}
+    ).status_code == 422
+    assert client.post(
+        "/api/quiz/check", json={"key": "quiz|nonsense", "answers": []}
+    ).status_code == 404
+
+    # 背题模式全程不写复习进度
+    assert client.get("/api/progress").json() == before
+    progress_after = data.progress.path.read_text(encoding="utf-8") if data.progress.path.exists() else None
+    assert progress_after == progress_before

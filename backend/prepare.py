@@ -23,8 +23,10 @@ import argparse
 import json
 import re
 from collections import Counter
+from dataclasses import dataclass, field, fields
+from functools import cached_property
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from . import config
 from .tokenizer import Tokenizer
@@ -77,6 +79,144 @@ MIN_PART = 30      # 切开后每部分至少这么长
 FRAGMENT_LEN = 45  # 这么长却一个标点都没有的“句子”视为压平列表或残片
 MAX_SENTENCE = 200  # 切分之后仍超过这个长度的句子不适合背诵，按残片处理
 
+DEFAULT_LABELS = {
+    "学习要点": "keypoints",
+    "本章小结": "summary",
+    "课后思考": "questions",
+    "结语": "chapter",
+    "导论": "body",
+}
+LABEL_BLOCKS = {"body", "keypoints", "questions", "summary", "chapter"}
+SECTION_TITLE_MODES = {"override", "inline", "none"}
+HEADING_STYLES = {"format", "title"}
+
+
+@dataclass
+class BookProfile:
+    """一本书的排版规则。
+
+    默认值就是本仓库自带的这本书（政治理论教材）的特殊排版规则。
+    其它书籍可以写一个 JSON 配置文件，通过 `python -m backend.prepare --profile 文件` 指定。
+    只写需要改的字段即可，其余沿用默认值。
+    """
+
+    name: str = "default"
+    labels: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_LABELS))
+    chapter_re: str | None = CHAPTER_RE.pattern
+    section_re: str | None = SECTION_RE.pattern
+    subsection_re: str | None = SUBSECTION_RE.pattern
+    item_re: str | None = ITEM_RE.pattern
+    inline_item_re: str | None = INLINE_ITEM_RE.pattern
+    source_re: str | None = SOURCE_RE.pattern
+    section_title_mode: str = "override"  # override / inline / none
+    heading_style: str = "format"  # format: 保留“第X章”并补空格；title: 直接用标题文字
+    title_cut_re: str | None = TITLE_CUT_RE.pattern
+    split_glued: bool = True
+    blank_line_paragraphs: bool = False
+    strip_footnotes: bool = True
+    strip_inline_citations: bool = True
+    initial_chapter_title: str = "导论"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BookProfile":
+        known = {f.name for f in fields(cls)}
+        unknown = sorted(set(data) - known)
+        if unknown:
+            raise ValueError(f"未知的书籍配置字段: {', '.join(unknown)}")
+        data = dict(data)
+        if "labels" in data:
+            if not isinstance(data["labels"], dict):
+                raise ValueError("labels 必须是 {栏目名: 块类型} 的对象")
+            labels = {str(k): str(v) for k, v in data["labels"].items()}
+            bad = sorted(set(labels.values()) - LABEL_BLOCKS)
+            if bad:
+                raise ValueError(f"labels 的块类型只能是 {sorted(LABEL_BLOCKS)}，收到 {bad}")
+            data["labels"] = labels
+        profile = cls(**data)
+        profile.validate()
+        return profile
+
+    @classmethod
+    def from_json(cls, path: Path | str) -> "BookProfile":
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("书籍配置文件顶层必须是 JSON 对象")
+        return cls.from_dict(data)
+
+    def validate(self) -> None:
+        for fname in ("name", "section_title_mode", "heading_style", "initial_chapter_title"):
+            if not isinstance(getattr(self, fname), str):
+                raise ValueError(f"{fname} 必须是字符串")
+        for fname in ("split_glued", "blank_line_paragraphs", "strip_footnotes", "strip_inline_citations"):
+            if not isinstance(getattr(self, fname), bool):
+                raise ValueError(f"{fname} 必须是 true 或 false")
+        if self.section_title_mode not in SECTION_TITLE_MODES:
+            raise ValueError(f"section_title_mode 只能是 {sorted(SECTION_TITLE_MODES)}")
+        if self.heading_style not in HEADING_STYLES:
+            raise ValueError(f"heading_style 只能是 {sorted(HEADING_STYLES)}")
+        for fname in ("chapter_re", "section_re", "subsection_re", "item_re", "inline_item_re",
+                      "source_re", "title_cut_re"):
+            value = getattr(self, fname)
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise ValueError(f"{fname} 必须是字符串或 null")
+            try:
+                pattern = re.compile(value)
+            except re.error as exc:
+                raise ValueError(f"{fname} 不是合法的正则表达式: {exc}") from exc
+            if fname == "source_re" and pattern.groups != 1:
+                raise ValueError("source_re 必须恰好有一个捕获组（用于取出出处文本）")
+    @cached_property
+    def label_re(self) -> re.Pattern[str]:
+        if not self.labels:
+            return re.compile(r"(?!)")
+        names = sorted(self.labels, key=len, reverse=True)
+        return re.compile("^(?P<label>" + "|".join(re.escape(n) for n in names) + r")[：:]?")
+
+    @cached_property
+    def chapter_rx(self) -> re.Pattern[str] | None:
+        return re.compile(self.chapter_re) if self.chapter_re else None
+
+    @cached_property
+    def section_rx(self) -> re.Pattern[str] | None:
+        return re.compile(self.section_re) if self.section_re else None
+
+    @cached_property
+    def subsection_rx(self) -> re.Pattern[str] | None:
+        return re.compile(self.subsection_re) if self.subsection_re else None
+
+    @cached_property
+    def item_rx(self) -> re.Pattern[str] | None:
+        return re.compile(self.item_re) if self.item_re else None
+
+    @cached_property
+    def inline_item_rx(self) -> re.Pattern[str] | None:
+        return re.compile(self.inline_item_re) if self.inline_item_re else None
+
+    @cached_property
+    def source_rx(self) -> re.Pattern[str] | None:
+        return re.compile(self.source_re) if self.source_re else None
+
+    @cached_property
+    def title_cut_rx(self) -> re.Pattern[str] | None:
+        return re.compile(self.title_cut_re) if self.title_cut_re else None
+
+
+DEFAULT_PROFILE = BookProfile()
+
+
+def get_profile(profile: BookProfile | str | Path | dict[str, Any] | None) -> BookProfile:
+    if profile is None:
+        return DEFAULT_PROFILE
+    if isinstance(profile, BookProfile):
+        return profile
+    if isinstance(profile, dict):
+        return BookProfile.from_dict(profile)
+    if str(profile) == "default":
+        return DEFAULT_PROFILE
+    return BookProfile.from_json(profile)
+
 
 def read_book(path: Path | str) -> str:
     """按 utf-8-sig → utf-8 → gb18030 的顺序解码。"""
@@ -94,12 +234,18 @@ def content_len(text: str) -> int:
     return len(NON_CONTENT_RE.sub("", text))
 
 
-def clean_line(line: str) -> str:
+def clean_line(line: str, profile: BookProfile | None = None) -> str:
     """去脚注号和插在句中的引文。"""
-    return FOOTNOTE_RE.sub("", INLINE_CITATION_RE.sub("", line.strip()))
+    profile = get_profile(profile)
+    text = line.strip()
+    if profile.strip_inline_citations:
+        text = INLINE_CITATION_RE.sub("", text)
+    if profile.strip_footnotes:
+        text = FOOTNOTE_RE.sub("", text)
+    return text
 
 
-def split_glued(line: str) -> list[str]:
+def split_glued(line: str, profile: BookProfile | None = None) -> list[str]:
     """把行中间粘着的栏目名、章标题、节标题拆成新的段，并去掉夹在中间的页码。
 
     章/节标题前面通常是句末标点（偶尔加一个页码），例如
@@ -107,6 +253,10 @@ def split_glued(line: str) -> list[str]:
     例如“……残片学习要点1.……”中把残片和“学习要点”分开。
     返回按顺序排列的非空片段。
     """
+    profile = get_profile(profile)
+    if not profile.split_glued:
+        line = line.strip()
+        return [line] if line else []
     line = LEADING_PAGE_RE.sub("", line)
     starts: list[int] = []
     for rx in (GLUED_MARKER_RE, GLUED_LABEL_RE, GLUED_END_RE):
@@ -133,12 +283,18 @@ def split_glued(line: str) -> list[str]:
 
 def format_heading(text: str) -> str:
     """章/节标题在编号和题目之间补一个空格，便于显示。"""
-    return re.sub(rf"^(第[{CJK_NUM}\d]+[章节])\s*", r"\1 ", text.strip())
+    return re.sub(
+        rf"^(第[{CJK_NUM}\d]+(?:章|节|回|卷|部|篇|讲|课))\s*", r"\1 ", text.strip()
+    )
 
 
-def _peel_sources(heads: list[tuple[str, str]], rest: str) -> str:
+def _peel_sources(
+    heads: list[tuple[str, str]], rest: str, profile: BookProfile
+) -> str:
+    if profile.source_rx is None:
+        return rest
     while True:
-        m = SOURCE_RE.match(rest)
+        m = profile.source_rx.match(rest)
         if not m:
             return rest
         heads.append(("source", m.group(1)))
@@ -151,32 +307,34 @@ def peel(
     line_no: int,
     overrides: dict[int, dict],
     block: str = "body",
+    profile: BookProfile | None = None,
 ) -> tuple[list[tuple[str, str]], str]:
     """拆出行首的结构成分，返回 (结构成分列表, 剩余正文)。
 
     结构成分是 (类型, 文本)：source / label / chapter / section / subsection / item。
     line 是清洗后的行，raw_line 是只去掉首尾空白的原始行（标注的前缀按原始行记录）。
     """
+    profile = get_profile(profile)
     heads: list[tuple[str, str]] = []
-    rest = _peel_sources(heads, line)
+    rest = _peel_sources(heads, line, profile)
 
     # 栏目名可能连续出现，中间夹着页码，例如“课后思考199本章小结……”
     while True:
-        m = LABEL_RE.match(rest)
+        m = profile.label_re.match(rest)
         if not m:
             break
-        heads.append(("label", m.group(1)))
-        rest = _peel_sources(heads, rest[m.end():])
-        rest = LEADING_PAGE_RE.sub("", rest)
+        heads.append(("label", m.group("label")))
+        rest = _peel_sources(heads, rest[m.end():], profile)
+        rest = LEADING_PAGE_RE.sub("", rest).lstrip()
 
     if block in ("keypoints", "questions"):
         # 栏目里的编号条目可能多条粘在一行：1.……？2.……？3.……
         while True:
-            m = ITEM_RE.match(rest)
+            m = profile.item_rx.match(rest) if profile.item_rx is not None else None
             if not m:
                 break
             rest = rest[m.end():]
-            nxt = INLINE_ITEM_RE.search(rest)
+            nxt = profile.inline_item_rx.search(rest) if profile.inline_item_rx is not None else None
             if nxt is None:
                 heads.append(("item", rest.strip()))
                 rest = ""
@@ -186,38 +344,61 @@ def peel(
         if heads and heads[-1][0] == "item" and not rest:
             return heads, ""
 
-    m = CHAPTER_RE.match(rest)
-    if m:
-        cut = TITLE_CUT_RE.search(rest)
-        title = rest[:cut.start()] if cut else rest
-        heads.append(("chapter", format_heading(title)))
-        return heads, rest[len(title):]
+    if profile.chapter_rx is not None:
+        m = profile.chapter_rx.match(rest)
+        if m:
+            after = rest[m.end():]
+            cut = profile.title_cut_rx.search(after) if profile.title_cut_rx is not None else None
+            title = after[:cut.start()] if cut else after
+            if profile.heading_style == "format":
+                heading = format_heading(m.group(0) + title)
+            else:
+                heading = title.strip() or m.group(0).strip()
+            heads.append(("chapter", heading))
+            return heads, after[len(title):]
 
-    m = SECTION_RE.match(rest)
-    if m:
-        after = rest[m.end():]
-        override = overrides.get(line_no)
-        # 节号可能不在行首（前面粘着引语出处），所以在原始行里找标注的前缀
-        if override and raw_line.find(override["prefix"]) >= 0:
-            title = after[:override["title_len"]]
-            after = after[override["title_len"]:]
-        else:
-            # 没有标注时只拆出“第X节”，标题文字留在正文里，避免把句子切坏
+    if profile.section_rx is not None:
+        m = profile.section_rx.match(rest)
+        if m:
+            marker = m.group(0)
+            after = rest[m.end():]
             title = ""
-        heads.append(("section", format_heading(m.group(0) + title)))
-        return heads, after
+            if profile.section_title_mode == "inline":
+                cut = profile.title_cut_rx.search(after) if profile.title_cut_rx is not None else None
+                title = after[:cut.start()] if cut else after
+                after = after[len(title):]
+            elif profile.section_title_mode == "override":
+                override = overrides.get(line_no)
+                # 节号可能不在行首（前面粘着引语出处），所以在原始行里找标注的前缀
+                if override and raw_line.find(override["prefix"]) >= 0:
+                    title = after[:override["title_len"]]
+                    after = after[override["title_len"]:]
+                # 没有标注时只拆出节号，标题文字留在正文里，避免把句子切坏
+            if profile.heading_style == "format":
+                heading = format_heading(marker + title)
+            else:
+                heading = title.strip() or marker.strip()
+            heads.append(("section", heading))
+            return heads, after
 
-    m = SUBSECTION_RE.match(rest)
-    if m:
-        cut = TITLE_CUT_RE.search(rest)
-        title = rest[:cut.start()] if cut else rest
-        heads.append(("subsection", title.strip()))
-        return heads, rest[len(title):]
+    if profile.subsection_rx is not None:
+        m = profile.subsection_rx.match(rest)
+        if m:
+            after = rest[m.end():]
+            cut = profile.title_cut_rx.search(after) if profile.title_cut_rx is not None else None
+            title = after[:cut.start()] if cut else after
+            if profile.heading_style == "format":
+                heading = (m.group(0) + title).strip()
+            else:
+                heading = title.strip() or m.group(0).strip()
+            heads.append(("subsection", heading))
+            return heads, after[len(title):]
 
-    m = ITEM_RE.match(rest)
-    if m:
-        heads.append(("item", rest[m.end():].strip()))
-        return heads, ""
+    if profile.item_rx is not None:
+        m = profile.item_rx.match(rest)
+        if m:
+            heads.append(("item", rest[m.end():].strip()))
+            return heads, ""
 
     return heads, rest
 
@@ -293,14 +474,20 @@ def is_punctuation_free(text: str) -> bool:
 
 
 def paragraph_items(
-    text: str, block: str, trailing_fragment: bool = False
+    text: str,
+    block: str,
+    trailing_fragment: bool = False,
+    profile: BookProfile | None = None,
 ) -> list[tuple[str, str]]:
     """把一段正文拆成 (kind, 文本) 列表；引号/书名号不配对的句子标为 damaged。"""
-    if INLINE_ITEM_RE.search(text):
+    profile = get_profile(profile)
+    if profile.inline_item_rx is not None and profile.inline_item_rx.search(text):
         return [("list", text.strip())]
 
     default_kind = "summary" if block == "summary" else "body"
-    segments = SOURCE_RE.split(text)  # [正文, 出处, 正文, 出处, ...]
+    segments = (
+        profile.source_rx.split(text) if profile.source_rx is not None else [text]
+    )  # [正文, 出处, 正文, 出处, ...]
     out: list[tuple[str, str]] = []
     state = [0, 0, 0]
     text_segments = 0
@@ -318,7 +505,13 @@ def paragraph_items(
             raw = raw.strip()
             if not raw:
                 continue
-            if first and raw.startswith("——") and len(raw) <= 120 and "“" not in raw:
+            if (
+                profile.source_rx is not None
+                and first
+                and raw.startswith("——")
+                and len(raw) <= 120
+                and "“" not in raw
+            ):
                 # 不符合“——…（日期）”格式的出处行
                 out.append(("source", raw))
                 continue
@@ -395,16 +588,18 @@ def parse_book(
     text: str,
     overrides: dict[int, dict] | None = None,
     line_transfers: Sequence[dict] | None = None,
+    profile: BookProfile | str | Path | dict[str, Any] | None = None,
 ) -> dict:
     """解析全文，返回 {"stats", "chapters", "sentences"}。"""
+    profile = get_profile(profile)
     overrides = overrides or {}
     raw_lines = [line.strip() for line in text.splitlines()]
     apply_line_transfers(raw_lines, line_transfers or [])
-    lines = [clean_line(line) for line in raw_lines]
+    lines = [clean_line(line, profile) for line in raw_lines]
 
     items: list[dict] = []
-    chapters: list[dict] = [{"id": 0, "title": "导论"}]
-    chapter_id, chapter_title = 0, "导论"
+    chapters: list[dict] = [{"id": 0, "title": profile.initial_chapter_title}]
+    chapter_id, chapter_title = 0, profile.initial_chapter_title
     section_no, section_title = 0, ""
     subsection_title = ""
     block = "body"
@@ -435,7 +630,7 @@ def parse_book(
     def add_paragraph(text: str, line_no: int, trailing_fragment: bool = False) -> None:
         nonlocal para_id
         para_id += 1
-        parts = paragraph_items(text, block, trailing_fragment)
+        parts = paragraph_items(text, block, trailing_fragment, profile)
         sentences = [p for p in parts if p[0] != "source"]
         for i, (kind, piece) in enumerate(parts):
             if kind == "source":
@@ -461,13 +656,19 @@ def parse_book(
 
     segments: list[tuple[int, str, str]] = []
     for line_no, (line, raw_line) in enumerate(zip(lines, raw_lines), start=1):
-        for part in split_glued(line):
+        if profile.blank_line_paragraphs and not line:
+            # 保留空行标记，收到空行时结束当前段落
+            segments.append((line_no, "", raw_line))
+            continue
+        for part in split_glued(line, profile):
             segments.append((line_no, part, raw_line))
 
     for line_no, line, raw_line in segments:
         if not line:
+            if profile.blank_line_paragraphs:
+                flush()
             continue
-        heads, rest = peel(line, raw_line, line_no, overrides, block)
+        heads, rest = peel(line, raw_line, line_no, overrides, block, profile)
         if pending and heads:
             flush(trailing_fragment=True)
         if not heads and rest and block in ("keypoints", "questions"):
@@ -487,18 +688,15 @@ def parse_book(
                 add_item("source", seg, line_no, None, "middle")
             elif kind == "label":
                 add_item("heading", seg, line_no, None, "middle")
-                if seg == "学习要点":
-                    block = "keypoints"
-                elif seg == "课后思考":
-                    block = "questions"
-                elif seg == "本章小结":
-                    block = "summary"
-                elif seg == "结语":
+                block_name = profile.labels.get(seg, "body")
+                if block_name == "chapter":
                     chapter_id += 1
-                    chapter_title = "结语"
+                    chapter_title = seg
                     chapters.append({"id": chapter_id, "title": chapter_title})
                     section_no, section_title, subsection_title = 0, "", ""
                     block = "body"
+                else:
+                    block = block_name
             elif kind == "chapter":
                 chapter_id += 1
                 chapter_title = seg
@@ -547,6 +745,7 @@ def parse_book(
         return lengths[min(len(lengths) - 1, int(p * len(lengths)))] if lengths else 0
 
     stats = {
+        "profile": profile.name,
         "lines": len(lines),
         "joined_lines": counters["joined_lines"],
         "section_without_title": counters["section_without_title"],
@@ -573,15 +772,20 @@ def prepare(
     book_path: Path | str,
     overrides_path: Path | str | None = None,
     line_fixes_path: Path | str | None = None,
+    profile: BookProfile | str | Path | dict[str, Any] | None = None,
 ) -> dict:
     """读取书籍 → 解析 → 写 sentences.json 和 tokenizer.json。返回解析结果。"""
+    profile = get_profile(profile)
     text = read_book(book_path)
+    overrides = load_overrides(overrides_path) if profile.section_title_mode == "override" else {}
     result = parse_book(
         text,
-        load_overrides(overrides_path),
+        overrides,
         load_line_transfers(line_fixes_path),
+        profile=profile,
     )
     result["book"] = Path(book_path).name
+    result["profile"] = profile.name
 
     config.SENTENCES_PATH.parent.mkdir(parents=True, exist_ok=True)
     config.SENTENCES_PATH.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
@@ -604,16 +808,35 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--book", default=str(config.BOOK_PATH))
     parser.add_argument(
         "--overrides",
-        default=str(config.DATA_DIR / "section_overrides.json"),
-        help="节标题长度标注文件；不存在时按保守策略处理",
+        default=None,
+        help="节标题长度标注文件；默认书使用 data/section_overrides.json，不存在时按保守策略处理",
     )
     parser.add_argument(
         "--line-fixes",
-        default=str(config.DATA_DIR / "line_fixes.json"),
-        help="原始书换行错位修正标注文件；不存在时不修正",
+        default=None,
+        help="原始书换行错位修正标注文件；默认书使用 data/line_fixes.json，不存在时不修正",
+    )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="书籍排版配置 JSON（见 profiles/plain.json）；不指定则使用内置的默认书规则",
     )
     args = parser.parse_args(argv)
-    result = prepare(args.book, args.overrides, args.line_fixes)
+    profile = get_profile(args.profile)
+    if args.overrides is not None:
+        overrides = args.overrides
+    elif args.profile is None and profile.section_title_mode == "override":
+        overrides = str(config.DATA_DIR / "section_overrides.json")
+    else:
+        overrides = None
+    if args.line_fixes is not None:
+        line_fixes = args.line_fixes
+    elif args.profile is None:
+        line_fixes = str(config.DATA_DIR / "line_fixes.json")
+    else:
+        line_fixes = None
+    result = prepare(args.book, overrides, line_fixes, profile=profile)
+    print(f"profile={profile.name}")
     print(build_parser_stats(result))
     print(f"vocab={result['stats']['vocab']} tokens={result['stats']['tokens']}")
     print(f"wrote {config.SENTENCES_PATH} and {config.TOKENIZER_PATH}")

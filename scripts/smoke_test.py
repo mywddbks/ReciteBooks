@@ -41,6 +41,7 @@ def main() -> int:
         check("health/status", health.get("status") == "ok")
         check("health/model", health.get("model") is True)
         check("health/sentences", health.get("sentences") == len(trainable_ids))
+        check("health/device", isinstance(health.get("device"), str) and bool(health.get("device")))
 
         book = client.get("/api/book").json()
         check("book/total", book["total"] == len(trainable_ids))
@@ -126,6 +127,69 @@ def main() -> int:
         client.post("/api/progress/reset")
         final = client.get("/api/progress").json()
         check("progress/reset", final["reviewed"] == 0 and final["due"] == 0)
+
+        # ---------- 背题模式：只读、任意 token 挖空、不记进度 ----------
+        progress_before = client.get("/api/progress").json()
+        quiz = client.get("/api/quiz/random").json()
+        quiz_id = quiz["id"]
+        check("quiz/random_trainable", quiz_id in trainable_ids)
+        tokens = quiz["tokens"]
+        check("quiz/token_fields", bool(tokens) and all(
+            set(t) >= {"index", "text", "start", "end", "importance", "keyness", "level", "can_blank"}
+            and 0.0 <= t["importance"] <= 1.0
+            and t["level"] in (0, 1, 2, 3, 4)
+            and t["start"] < t["end"]
+            for t in tokens
+        ))
+        check("quiz/token_coverage", "".join(t["text"] for t in tokens) == quiz["text"])
+        check("quiz/token_can_blank", any(t["can_blank"] for t in tokens))
+        other = client.get("/api/quiz/random", params={"exclude": quiz_id}).json()
+        check("quiz/random_exclude", other["id"] != quiz_id)
+
+        again = client.get(f"/api/quiz/{quiz_id}").json()
+        check("quiz/get_sentence", again["id"] == quiz_id and again["tokens"] == tokens)
+        pick = next(t for t in tokens if t["can_blank"])
+        custom = client.post("/api/quiz/cloze", json={
+            "sentence_id": quiz_id,
+            "spans": [{"start": pick["start"], "end": pick["end"]}],
+            "mode": "input",
+        })
+        check("quiz/cloze_status", custom.status_code == 200)
+        custom_item = custom.json()
+        check("quiz/cloze_item", (
+            custom_item["key"].startswith("quiz|")
+            and len(custom_item["blanks"]) == 1
+            and all("answer" not in b for b in custom_item["blanks"])
+        ))
+        good = client.post("/api/quiz/check", json={
+            "key": custom_item["key"], "answers": [pick["text"]],
+        }).json()
+        check("quiz/check_correct", good["all_correct"] is True)
+        bad = client.post("/api/quiz/check", json={
+            "key": custom_item["key"], "answers": ["错误"],
+        }).json()
+        check("quiz/check_wrong", bad["all_correct"] is False)
+        choice = client.post("/api/quiz/cloze", json={
+            "sentence_id": quiz_id,
+            "spans": [{"start": pick["start"], "end": pick["end"]}],
+            "mode": "choice",
+        }).json()
+        check("quiz/cloze_choice", all(
+            b["options"] and len(b["options"]) >= 2 and "answer" not in b
+            for b in choice["blanks"]
+        ))
+        bad_span = client.post("/api/quiz/cloze", json={
+            "sentence_id": quiz_id,
+            "spans": [{"start": 0, "end": max(1, len(quiz["text"]))}],
+            "mode": "input",
+        })
+        # 整句可能碰巧对齐且合法；这里只要求不返回 500，并且不写进度
+        check("quiz/bad_span_no_500", bad_span.status_code in (200, 400, 404))
+        nontrainable = next(s["id"] for s in sentences if not s.get("trainable"))
+        refused = client.get(f"/api/quiz/{nontrainable}")
+        check("quiz/reject_nontrainable", refused.status_code == 400)
+        progress_after = client.get("/api/progress").json()
+        check("quiz/read_only_progress", progress_after == progress_before)
 
         print(json.dumps({
             "checks": len(checks),

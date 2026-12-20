@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import time
+import random
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -89,6 +90,7 @@ class AppState:
                 "loaded": True,
                 "block_size": scorer.block_size,
                 "vocab": scorer.tokenizer.vocab_size,
+                "device": scorer.device_label,
                 **{k: meta.get(k) for k in ("epoch", "val_loss", "params", "train_tokens", "val_tokens")},
             }
 
@@ -139,6 +141,17 @@ class CheckRequest(BaseModel):
 class ReviewRequest(BaseModel):
     sentence_id: int
     quality: Literal["again", "hard", "good", "easy"]
+
+
+class QuizSpan(BaseModel):
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+
+class QuizClozeRequest(BaseModel):
+    sentence_id: int
+    spans: list[QuizSpan] = Field(min_length=1, max_length=200)
+    mode: Literal["input", "choice"] = "input"
 
 
 def _require_ready(data: AppState) -> None:
@@ -194,6 +207,7 @@ def create_app(data: AppState | None = None) -> FastAPI:
             "error": data.error,
             "sentences": len(data.trainable_ids),
             "model": bool(data.model_meta.get("loaded")),
+            "device": data.model_meta.get("device"),
         }
 
     @app.get("/api/book")
@@ -309,6 +323,67 @@ def create_app(data: AppState | None = None) -> FastAPI:
             return data.engine.check(req.key, req.answers)
         except KeyError:
             raise HTTPException(status_code=404, detail="题目不存在或参数不对")
+
+    # ---------- 背题模式：只读句子和出题，绝不读写复习进度 ----------
+
+    def quiz_payload(data: AppState, sentence_id: int) -> dict:
+        s = data.by_id.get(sentence_id)
+        if s is None:
+            raise HTTPException(status_code=404, detail="没有这个句子")
+        if not s.get("trainable"):
+            raise HTTPException(status_code=400, detail="这一条不是可背诵的句子")
+        prev_id = data.engine.prev_id.get(sentence_id)
+        next_id = data.engine.next_id.get(sentence_id)
+        return {
+            **_brief(data, sentence_id, data.now()),
+            "tokens": data.engine.token_importance(sentence_id),
+            "prev_id": prev_id,
+            "next_id": next_id,
+            "prev": data.by_id[prev_id]["text"] if prev_id is not None else "",
+            "next": data.by_id[next_id]["text"] if next_id is not None else "",
+        }
+
+    @app.get("/api/quiz/random")
+    def quiz_random(
+        exclude: int | None = None, data: AppState = Depends(get_state)
+    ) -> dict:
+        _require_ready(data)
+        candidates = list(data.trainable_ids)
+        if exclude is not None and len(candidates) > 1:
+            candidates = [i for i in candidates if i != exclude]
+        if not candidates:
+            raise HTTPException(status_code=400, detail="还没有可背诵的句子")
+        return quiz_payload(data, random.choice(candidates))
+
+    @app.get("/api/quiz/{sentence_id}")
+    def quiz_sentence(sentence_id: int, data: AppState = Depends(get_state)) -> dict:
+        _require_ready(data)
+        return quiz_payload(data, sentence_id)
+
+    @app.post("/api/quiz/cloze")
+    def quiz_cloze(req: QuizClozeRequest, data: AppState = Depends(get_state)) -> dict:
+        _require_ready(data)
+        try:
+            item = data.engine.generate_custom(
+                req.sentence_id,
+                [span.model_dump() for span in req.spans],
+                req.mode,
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="没有这个句子")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return public_item(item)
+
+    @app.post("/api/quiz/check")
+    def quiz_check(req: CheckRequest, data: AppState = Depends(get_state)) -> dict:
+        _require_ready(data)
+        try:
+            return data.engine.check(req.key, req.answers)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="题目不存在或参数不对")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/queue")
     def queue(

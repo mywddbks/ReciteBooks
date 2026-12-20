@@ -161,3 +161,100 @@ def test_blank_keyness_prefers_informative_word():
     item = engine.generate(0, "easy", "input")
     assert item["blanks"][0]["answer"] not in ("的", "是", "和")
     assert len(item["blanks"][0]["answer"]) >= 2
+
+
+def test_token_importance_colors_informative_tokens():
+    engine = make_engine()
+    tokens = engine.token_importance(0)
+    assert "".join(t["text"] for t in tokens) == TEXTS[0]
+    assert all({"index", "text", "start", "end", "importance", "level", "can_blank"} <= set(t) for t in tokens)
+    by_text = {t["text"]: t for t in tokens}
+    # 单字实词也有颜色，虚词“是”和标点是 0 档
+    assert by_text["科"]["level"] > 0
+    assert by_text["技"]["level"] > 0
+    assert by_text["是"]["level"] == 0
+    assert by_text["，"]["can_blank"] is False
+    assert any(t["importance"] >= 0.85 and t["level"] == 4 for t in tokens)
+    assert engine.token_importance(0) == tokens
+    assert len(engine.token_importance(1)) > 0
+
+
+def test_custom_cloze_any_token_and_merge_adjacent():
+    engine = make_engine()
+    tokens = engine.token_importance(0)
+    first = tokens[0]
+    assert first["can_blank"] and first["text"] == "科"
+
+    single = engine.generate_custom(0, [{"start": first["start"], "end": first["end"]}])
+    assert single["custom"] is True
+    assert single["difficulty"] == "custom"
+    assert [b["answer"] for b in single["blanks"]] == ["科"]
+    assert single["key"].startswith("quiz|")
+    assert "answer" not in public_item(single)["blanks"][0]
+    assert single["blanks"][0]["options"] is None
+    assert engine.check(single["key"], ["科"])["all_correct"]
+    assert engine.get_item(single["key"]) is single
+
+    choice = engine.generate_custom(
+        0, [{"start": first["start"], "end": first["end"]}], "choice"
+    )
+    options = choice["blanks"][0]["options"]
+    assert options is not None and "科" in options
+    assert len(set(options)) == len(options)
+
+    second = tokens[1]
+    merged = engine.generate_custom(
+        0,
+        [
+            {"start": second["start"], "end": second["end"]},
+            {"start": first["start"], "end": first["end"]},
+        ],
+    )
+    assert len(merged["blanks"]) == 1
+    assert merged["blanks"][0]["answer"] == "科技"
+    assert engine.check(merged["key"], ["科 技"])["all_correct"]
+
+    # 不相邻的两个词是两个空
+    a, b = tokens[0], next(t for t in tokens if t["text"] == "利")
+    apart = engine.generate_custom(
+        0,
+        [
+            {"start": a["start"], "end": a["end"]},
+            {"start": b["start"], "end": b["end"]},
+        ],
+    )
+    assert len(apart["blanks"]) == 2
+    assert engine.check(apart["key"], ["科", "利"])["all_correct"]
+
+
+def test_custom_cloze_rejects_bad_spans():
+    engine = make_engine()
+    comma = next(t for t in engine.token_importance(0) if t["text"] == "，")
+    with pytest.raises(ValueError):
+        engine.generate_custom(0, [])
+    with pytest.raises(ValueError):
+        engine.generate_custom(0, [{"start": comma["start"], "end": comma["end"]}])
+    with pytest.raises(ValueError):
+        engine.generate_custom(0, [{"start": 0, "end": 1}, {"start": 1, "end": 2}][:0])
+    with pytest.raises(ValueError):
+        engine.generate_custom(4, [{"start": 0, "end": 1}])  # “2016” 是一个 token，不对齐边界
+    with pytest.raises(ValueError):
+        engine.generate_custom(0, [{"start": 0, "end": 99999}])
+    with pytest.raises(ValueError):
+        engine.generate_custom(0, [{"start": 0, "end": 1}], "essay")
+    with pytest.raises(KeyError):
+        engine.generate_custom(999, [{"start": 0, "end": 1}])
+    engine.by_id[1]["trainable"] = False
+    with pytest.raises(ValueError):
+        engine.generate_custom(1, [{"start": 0, "end": 1}])
+    with pytest.raises(ValueError):
+        engine.token_importance(1)
+
+
+def test_token_importance_with_model(tiny_scorer):
+    engine = make_engine(scorer=tiny_scorer)
+    tokens = engine.token_importance(1)
+    assert all(0.0 <= t["importance"] <= 1.0 for t in tokens)
+    assert any(t["level"] > 0 for t in tokens)
+    item = engine.generate_custom(1, [{"start": 0, "end": 2}])
+    assert engine.check(item["key"], [item["text"][0:2]])["results"][0]["lm_delta"] is not None
