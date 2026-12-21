@@ -30,7 +30,8 @@ APP_DB_PATH = _env_path("APP_DB_PATH", ROOT / "data" / "app.db")
 DEFAULT_BOOK_ID = "xigai"
 DEFAULT_BOOK_NAME = "习概"
 
-# 服务监听端口（默认 8080，可用 PORT 环境变量覆盖）
+# 服务监听地址和端口（默认只监听本机 127.0.0.1:8080；HOST=0.0.0.0 可供局域网访问）
+HOST = os.environ.get("HOST", "127.0.0.1").strip() or "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8080"))
 
 # 由流水线生成的文件。

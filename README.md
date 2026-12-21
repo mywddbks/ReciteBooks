@@ -69,7 +69,17 @@ python3 -m venv .venv
 PORT=8000 ./run.sh
 ```
 
-默认监听 `127.0.0.1:8080`，可用 `PORT` 环境变量修改端口（例如 `$env:PORT = "8000"`）。
+默认监听 `127.0.0.1:8080`，可用 `HOST` 和 `PORT` 环境变量修改监听地址和端口。
+
+局域网或其它机器访问时，把监听地址改为 `0.0.0.0`：
+
+```powershell
+$env:HOST = "0.0.0.0"
+$env:PORT = "8080"   # 可省略，默认就是 8080
+.\.venv\Scripts\python.exe -m backend.app
+```
+
+Linux 下对应 `HOST=0.0.0.0 PORT=8080 ./run.sh`。监听 `0.0.0.0` 会把服务暴露给所有能访问该端口的主机，请按需配置防火墙，并注意当前服务使用 HTTP 明文传输登录凭据。
 
 `backend.prepare` 默认只依赖 `book_processed.txt` 和 `data/section_overrides.json`；传 `--book` / `--train-book` 可以分别指定考题书和训练书。`backend.importance` 检测到模型权重时会用语言模型计算新颖度，检测不到时会自动退化为其余三个特征（也可显式加 `--no-lm`）。
 
@@ -367,7 +377,7 @@ score_i * (1 - 0.7 * 与已选句的最大相似度)
 | POST | `/api/progress/reset` | 清空当前用户在当前书的复习进度 |
 | POST | `/api/reload` | 重新加载当前书的模型与数据文件 |
 
-除 `/`、`/api/auth/login`、`/api/auth/logout` 和未登录时的 `/api/health` 外，所有 API 都要求有效的登录 Cookie，并且只操作当前用户当前书的进度。路径可用环境变量覆盖：`BOOK_PATH`、`DATA_DIR`、`MODEL_DIR`、`APP_DB_PATH`、`PORT`；测试时 `tests/conftest.py` 会指向临时目录和临时数据库。
+除 `/`、`/api/auth/login`、`/api/auth/logout` 和未登录时的 `/api/health` 外，所有 API 都要求有效的登录 Cookie，并且只操作当前用户当前书的进度。路径可用环境变量覆盖：`BOOK_PATH`、`DATA_DIR`、`MODEL_DIR`、`APP_DB_PATH`、`HOST`、`PORT`；测试时 `tests/conftest.py` 会指向临时目录和临时数据库。
 
 背题接口（`/api/quiz/*`）是只读的：不读取也不修改 `progress`、不生成复习卡、不影响队列；`/api/review` 只能用于普通挖空题返回的 key。自定义题和普通题的判题接口共享 `backend/cloze.py` 的规范化与语言模型提示逻辑，但题目 key 的前缀不同（自定义题为 `quiz|...`）。
 

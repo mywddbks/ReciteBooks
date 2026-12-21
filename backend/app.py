@@ -719,7 +719,7 @@ def main() -> None:
             "提示：Chrome/Edge/Firefox 通常把 6000 端口视为不安全端口（ERR_UNSAFE_PORT）；"
             "如果浏览器打不开页面，请改用其他端口重新启动。"
         )
-    uvicorn.run("backend.app:app", host="127.0.0.1", port=config.PORT)
+    uvicorn.run("backend.app:app", host=config.HOST, port=config.PORT)
 
 
 if __name__ == "__main__":
