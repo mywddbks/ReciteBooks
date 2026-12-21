@@ -102,7 +102,8 @@ Linux 下对应 `HOST=0.0.0.0 PORT=8080 ./run.sh`。监听 `0.0.0.0` 会把服�
 
 - 用户、会话、书籍注册表和复习进度保存在 `data/app.db`（SQLite，可用 `APP_DB_PATH` 环境变量覆盖）。密码为空，数据库只保存用户名、会话 token 的 SHA-256 哈希、每用户的当前书籍，以及按 `(user_id, book_id, sentence_id)` 隔离的 SM-2 进度。旧的 `data/progress.json` 不再由 Web 应用使用（`ProgressStore` 仅作为旧数据和测试兼容保留）。
 - **登录不是安全认证**：任何知道用户名的人都能登录该账号。这个设计面向本机或受信任的内网使用；不要把服务直接暴露到不受信任的网络，若需要对外开放，应自行增加密码、HTTPS 和反向代理认证。
-- 服务首次启动时自动把默认书籍登记为 id `xigai`、书名 `习概`，并记录当时的 `DATA_DIR` 和 `MODEL_DIR`。登记后路径保存在数据库中，之后再改环境变量不会移动已登记的书籍。
+- 服务首次启动时自动把默认书籍登记为 id `xigai`、书名 `习概`，并记录当时的 `DATA_DIR` 和 `MODEL_DIR`。登记后路径保存在数据库中；同一机器上之后改环境变量不会移动已登记的书籍。
+- 书籍目录会保存为相对于工作区根目录的路径（工作区外的目录仍为绝对路径）。**把整个工作区复制到另一台机器后直接启动**，旧的绝对路径会自动迁移到新工作区；默认书始终回落到新的 `DATA_DIR` / `MODEL_DIR`，其它书按旧路径的目录后缀在工作区内查找。若页面仍显示“数据缺失”，请确认被 `.gitignore` 排除的 `data/`、`models/`、`bookdata/` 也已经复制过去（每本书至少要有 `data_dir/sentences.json`，模型目录要有 `tokenizer.json`），然后重启服务；也可以用 `backend.books add` 按新路径重新登记。
 - 一个服务可以管理多本书。每本书先用独立的 `DATA_DIR` / `MODEL_DIR` 跑完 `prepare → train → importance`，再登记到数据库：
 
 ```powershell

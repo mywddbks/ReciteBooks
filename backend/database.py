@@ -8,10 +8,42 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+import re
 from pathlib import Path
 from typing import Any, Iterable
 
 from . import config
+
+
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _path_parts(value: str) -> list[str]:
+    """把 POSIX / Windows 混合写法的绝对路径拆成目录名片段。"""
+    return [
+        part
+        for part in re.split(r"[\\/]+", value)
+        if part and not re.fullmatch(r"[A-Za-z]:", part)
+    ]
+
+
+def _store_path(path: Path | str) -> str:
+    """工作区内的路径存成相对 ROOT 的 POSIX 路径，方便整目录迁移到其它机器。"""
+    p = Path(path).expanduser().resolve()
+    try:
+        return p.relative_to(config.ROOT.resolve()).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def _resolve_path(value: str) -> Path:
+    """读取路径：相对路径相对于当前 config.ROOT 解析。"""
+    if _WINDOWS_DRIVE_RE.match(value):
+        return Path(value)
+    p = Path(value).expanduser()
+    if not p.is_absolute():
+        p = config.ROOT / p
+    return p.resolve()
 
 
 SCHEMA = """
@@ -80,6 +112,69 @@ class Database:
             self._conn.execute("PRAGMA foreign_keys = ON")
             self._conn.executescript(SCHEMA)
             self._conn.commit()
+            self._normalize_book_paths()
+
+    def _relocate_path(
+        self,
+        book_id: str,
+        raw: str,
+        marker: str,
+        default_dir: Path,
+    ) -> Path | None:
+        """返回迁移后存在的书籍目录；无法判断时返回 None，保留原值。"""
+        candidate: Path | None = None
+        if not _WINDOWS_DRIVE_RE.match(raw):
+            candidate = _resolve_path(raw)
+            if (candidate / marker).is_file():
+                return candidate
+
+        # 默认书永远指向当前工作区配置的 data/models。
+        if book_id == config.DEFAULT_BOOK_ID:
+            return default_dir.expanduser().resolve()
+
+        # 旧数据库保存的是原机器上的绝对路径。如果当前 ROOT 下存在相同的
+        # 目录后缀（例如旧路径 F:\\M4\\bookdata\\book\\data 对应当前
+        # ROOT/bookdata/book/data），则迁移到当前 ROOT。
+        parts = _path_parts(raw)
+        for count in range(len(parts), 1, -1):
+            rebased = config.ROOT.joinpath(*parts[-count:])
+            if (rebased / marker).is_file():
+                return rebased.resolve()
+        if candidate is not None and candidate.is_dir():
+            return candidate
+        return None
+
+    def _normalize_book_paths(self) -> None:
+        """把数据库里记录的工作区路径转为相对路径，并自动修复复制后的旧绝对路径。"""
+        with self.lock:
+            rows = self._conn.execute(
+                "SELECT id, data_dir, model_dir FROM books"
+            ).fetchall()
+            changed = []
+            for row in rows:
+                data_dir = self._relocate_path(
+                    row["id"], row["data_dir"], "sentences.json", config.DATA_DIR
+                )
+                model_dir = self._relocate_path(
+                    row["id"], row["model_dir"], "tokenizer.json", config.MODEL_DIR
+                )
+                stored_data = _store_path(data_dir) if data_dir is not None else row["data_dir"]
+                stored_model = _store_path(model_dir) if model_dir is not None else row["model_dir"]
+                if stored_data != row["data_dir"] or stored_model != row["model_dir"]:
+                    changed.append((stored_data, stored_model, row["id"]))
+            for stored_data, stored_model, book_id in changed:
+                self._conn.execute(
+                    "UPDATE books SET data_dir = ?, model_dir = ? WHERE id = ?",
+                    (stored_data, stored_model, book_id),
+                )
+            if changed:
+                self._conn.commit()
+
+    def _book_dict(self, row: sqlite3.Row) -> dict:
+        item = dict(row)
+        item["data_dir"] = str(_resolve_path(item["data_dir"]))
+        item["model_dir"] = str(_resolve_path(item["model_dir"]))
+        return item
 
     def close(self) -> None:
         with self.lock:
@@ -101,7 +196,7 @@ class Database:
                 return
             self._conn.execute(
                 "INSERT INTO books(id, name, data_dir, model_dir, created_at) VALUES (?, ?, ?, ?, ?)",
-                (book_id, name, str(data_dir), str(model_dir), time.time()),
+                (book_id, name, _store_path(data_dir), _store_path(model_dir), time.time()),
             )
             self._conn.commit()
 
@@ -111,7 +206,7 @@ class Database:
                 "SELECT id, name, data_dir, model_dir, created_at FROM books "
                 "ORDER BY created_at, id"
             ).fetchall()
-            return [dict(row) for row in rows]
+            return [self._book_dict(row) for row in rows]
 
     def get_book(self, book_id: str) -> dict | None:
         with self.lock:
@@ -119,7 +214,7 @@ class Database:
                 "SELECT id, name, data_dir, model_dir, created_at FROM books WHERE id = ?",
                 (book_id,),
             ).fetchone()
-            return dict(row) if row else None
+            return self._book_dict(row) if row else None
 
     def get_book_by_name(self, name: str) -> dict | None:
         with self.lock:
@@ -127,7 +222,7 @@ class Database:
                 "SELECT id, name, data_dir, model_dir, created_at FROM books WHERE name = ? COLLATE NOCASE",
                 (name.strip(),),
             ).fetchone()
-            return dict(row) if row else None
+            return self._book_dict(row) if row else None
 
     def add_book(
         self,
@@ -147,14 +242,14 @@ class Database:
         with self.lock:
             self._conn.execute(
                 "INSERT INTO books(id, name, data_dir, model_dir, created_at) VALUES (?, ?, ?, ?, ?)",
-                (book_id, name, str(data_dir), str(model_dir), created),
+                (book_id, name, _store_path(data_dir), _store_path(model_dir), created),
             )
             self._conn.commit()
         return {
             "id": book_id,
             "name": name,
-            "data_dir": str(data_dir),
-            "model_dir": str(model_dir),
+            "data_dir": str(Path(data_dir).expanduser().resolve()),
+            "model_dir": str(Path(model_dir).expanduser().resolve()),
             "created_at": created,
         }
 
